@@ -518,16 +518,25 @@ void NA6PTrackerCA::computeLayerCells(const std::vector<TrackletCandidate>& trac
 }
 
 //______________________________________________________________________
-template <typename ClusterType>
-float NA6PTrackerCA::computeTrackToClusterChi2(NA6PTrackParCov& track, const ClusterType& clu)
+const NA6PTrackParCov* NA6PTrackerCA::getPropagatedCellTrack(CellCandidate& cell, float z)
 {
-  if (!Propagator::Instance()->propagateToZ(track, clu.getZ())) {
-    if (mVerbose) {
-      LOGP(info, "DBG trk-cl chi2 fail: propagate to z={} state={}", clu.getZ(), track.asString());
+  for (int i = cell.firstPropagatedTrack; i >= 0; i = mPropagatedCellTracks[i].next) {
+    const auto& cached = mPropagatedCellTracks[i].track;
+    if (cached.getZ() == z) {
+      return &cached;
     }
-    return 1e99;
   }
-  return track.getPredictedChi2(clu);
+  // If not found, propagate the track to the requested z
+  NA6PTrackParCov propagated{cell.trackFitFast};
+  if (!Propagator::Instance()->propagateToZ(propagated, z)) {
+    if (mVerbose) {
+      LOGP(info, "DBG trk-cl chi2 fail: propagate to z={} state={}", z, propagated.asString());
+    }
+    return nullptr;
+  }
+  mPropagatedCellTracks.push_back({propagated, cell.firstPropagatedTrack});
+  cell.firstPropagatedTrack = mPropagatedCellTracks.size() - 1;
+  return &mPropagatedCellTracks.back().track;
 }
 
 //______________________________________________________________________
@@ -614,20 +623,18 @@ void NA6PTrackerCA::findCellsNeighbours(std::vector<CellCandidate>& cells,
         // Check compatibility of cells via track-cluster chi2
         // Check done only for the inward propagation of the outer cell
         //   because we have the track parameterization at the innermost point of each cell
-        // int jClu2 = cell2.cluIDs[2];
-        // const auto& clu2 = cluArr[jClu2];
-        // float cluchi2a = computeTrackToClusterChi2(cell1.trackFitFast, clu2);
-        // if (cluchi2a > maxChi2TrClu)
-        //   continue;
-
         int jClu0 = cell1.cluIDs[0];
         const auto& clu0 = cluArr[jClu0];
-        float cluchi2b = computeTrackToClusterChi2(cell2.trackFitFast, clu0);
+        const auto* propagated = getPropagatedCellTrack(cell2, clu0.getZ());
+        if (!propagated) {
+          continue;
+        }
+        float cluchi2b = propagated->getPredictedChi2(clu0);
 #ifdef _CHI2_TUNING_MODE_
         auto mcTruth = getTrackMCTruthStatus(cell2.cluIDs, cluArr);
         if (mcTruth.isSet() && !mcTruth.isFake()) {
           (*dbgStream) << "chiNb"
-                       << "iter=" << mCurIteration << "trc=" << ((NA6PTrackParCov&)cell2.trackFitFast) << "trackNcl=" << cell2.trackFitFast.getNHits() << "trackChi2=" << cell2.trackFitFast.getChi2() << "chi2cl=" << cluchi2b << "\n";
+                       << "iter=" << mCurIteration << "trc=" << *propagated << "trackNcl=" << cell2.trackFitFast.getNHits() << "trackChi2=" << cell2.trackFitFast.getChi2() << "chi2cl=" << cluchi2b << "\n";
         }
 #endif
         if (cluchi2b > maxChi2TrClu) {
@@ -709,14 +716,19 @@ std::vector<TrackCandidate> NA6PTrackerCA::prolongSeed(const TrackCandidate& see
         }
         // --- Chi2 checks ---
         // Compute chi2 only for the innermost cluster of the cells to be connected
-        auto& fitCurr = (dir == ExtendDirection::kInward) ? refCell.trackFitFast : ccNext.trackFitFast;
-        const auto& cluToAdd = (dir == ExtendDirection::kInward) ? cluArr[ccNext.cluIDs[0]] : cluArr[refCell.cluIDs[0]];
-        float chi2 = computeTrackToClusterChi2(fitCurr, cluToAdd);
+        const bool inward = dir == ExtendDirection::kInward;
+        auto& cell = inward ? refCell : ccNext;
+        const auto& cluToAdd = inward ? cluArr[ccNext.cluIDs[0]] : cluArr[refCell.cluIDs[0]];
+        const auto* propagated = getPropagatedCellTrack(cell, cluToAdd.getZ());
+        if (!propagated) {
+          continue;
+        }
+        float chi2 = propagated->getPredictedChi2(cluToAdd);
 #ifdef _CHI2_TUNING_MODE_
-        auto mcTruth = getTrackMCTruthStatus(cellTst.cluIDs, cluArr);
+        auto mcTruth = getTrackMCTruthStatus(cell.cluIDs, cluArr);
         if (mcTruth.isSet() && !mcTruth.isFake()) {
           (*dbgStream) << "chiProl"
-                       << "iter=" << mCurIteration << "trc=" << ((NA6PTrackParCov&)fitCurr) << "trackNcl=" << fitCurr.getNHits() << "trackChi2=" << fitCurr.getChi2() << "chi2cl=" << chi2 << "\n";
+                       << "iter=" << mCurIteration << "trc=" << *propagated << "trackNcl=" << cell.trackFitFast.getNHits() << "trackChi2=" << cell.trackFitFast.getChi2() << "chi2cl=" << chi2 << "\n";
         }
 #endif
         if (chi2 > maxChi2TrClu) {
@@ -981,6 +993,7 @@ void NA6PTrackerCA::doIteration(int jIteration,
     printStats(mCellsNeighbours, cluArr, mFoundCells, "cell pairs");
   //
   findRoads(mCellsNeighbours, mFoundCells, layersToUse, firstCellPerLay, lastCellPerLay, mFoundTracklets, cluArr, mTrackCandidates, mMaxChi2TrClCellsCA[jIteration]);
+  mPropagatedCellTracks.clear();
   if (mVerbose)
     printStats(mTrackCandidates, cluArr, mFoundCells, "track candidates");
   //
