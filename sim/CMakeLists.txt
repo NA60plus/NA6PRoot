@@ -30,6 +30,7 @@ set(DICTIONARY_HEADERS
   NA6PMCGenHeader.h
   NA6PGenBox.h
   NA6PGenParam.h
+  NA6PGenGlauberParam.h
   NA6PGenHisto.h
   NA6PGenHepMC.h
   NA6PGenCocktail.h
@@ -42,6 +43,8 @@ set(DICTIONARY_HEADERS
   NA6PMuonSpecHit.h
   NA6PMuonSpecModularHit.h
   NA6PGenBeam.h
+  NA6PNuclearShape.h
+  NA6PGlauber.h
   GenMUONLMR.h
   NA6PSimMisc.h
   ) # Add all class headers requiring dictionary
