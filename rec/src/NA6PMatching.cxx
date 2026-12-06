@@ -33,6 +33,9 @@ NA6PMatching::~NA6PMatching()
 bool NA6PMatching::initMatching()
 {
   mRecoParam = &NA6PRecoParam::Instance();
+  if (!(mRecoParam->mtMaxMatchesPerTrack > 0)) {
+    LOGP(fatal, "mtMaxMatchesPerTrack must be positive, {} was provided", mRecoParam->mtMaxMatchesPerTrack);
+  }
   mTrackFitter = std::make_unique<NA6PFastTrackFitter>();
   mTrackFitter->enableMaterialCorrections();
   mTrackFitter->setPropagateToPrimaryVertex(false);
@@ -135,15 +138,16 @@ void NA6PMatching::addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr
 
 void NA6PMatching::buildMatchingCandidates(int iMS)
 {
-  // find at most mMaxMatchesPerTrack best matches for given MS track
+  // find at most mtMaxMatchesPerTrack best matches for given MS track
   const auto& msTrack = (*hMuonSpecTrackPtr)[mSelIDMS[iMS]];
   const float curv = msTrack.getQ2Pxz();
   const float err = std::sqrt(msTrack.getSigmaQ2Pxz2() + mRecoParam->mtPrelDiffMargin2[4]) * mRecoParam->mtPrelCurveNSigma;
   auto lower = std::partition_point(mSelIDVT.begin(), mSelIDVT.end(), [&](size_t id) { return (*hVerTelTrackPtr)[id].getOuterParam().getQ2Pxz() < curv - err; });
   auto upper = std::partition_point(lower, mSelIDVT.end(), [&](size_t id) { return (*hVerTelTrackPtr)[id].getOuterParam().getQ2Pxz() < curv + err; });
 
-  float chi2Worst = -999.f;
-  int idWorst = -1, nCand = 0;
+  const size_t firstCandidate = mMatchRecords.size();
+  size_t idWorst = firstCandidate;
+  int nCand = 0;
   for (auto it = lower; it != upper; ++it) {
     const auto& vtTrackOut = (*hVerTelTrackPtr)[*it].getOuterParam();
     // crude check in diagonals only
@@ -163,15 +167,20 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
     }
     chi2Match = msTrack.getPredictedChi2(vtTrackOut);
     if (chi2Match < mRecoParam->mtMaxChi2Match) {
-      if (chi2Match > chi2Worst) {
-        chi2Worst = chi2Match;
-        idWorst = mMatchRecords.size();
-      }
       if (nCand < mRecoParam->mtMaxMatchesPerTrack) {
         mMatchRecords.emplace_back(MatchRecord{.vtID = int(std::distance(mSelIDVT.begin(), it)), .msID = iMS, .chi2Match = chi2Match});
+        if (chi2Match > mMatchRecords[idWorst].chi2Match) {
+          idWorst = mMatchRecords.size() - 1;
+        }
         nCand++;
-      } else if (idWorst >= (int)mMatchRecords.size()) { // substitute the old worst match
+      } else if (chi2Match < mMatchRecords[idWorst].chi2Match) { // substitute the old worst match
         mMatchRecords[idWorst] = MatchRecord{.vtID = int(std::distance(mSelIDVT.begin(), it)), .msID = iMS, .chi2Match = chi2Match};
+        idWorst = firstCandidate;
+        for (size_t i = firstCandidate + 1; i < mMatchRecords.size(); ++i) {
+          if (mMatchRecords[i].chi2Match > mMatchRecords[idWorst].chi2Match) {
+            idWorst = i;
+          }
+        }
       }
     }
 #ifdef _CHI2_TUNING_MODE_
