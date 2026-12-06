@@ -91,11 +91,11 @@ struct NA6PRecoParam : public na6p::conf::ConfigurableParamHelper<NA6PRecoParam>
   float mtZMatching = 40;
   int mtMinVTHits = 5;
   int mtMinMSHits = 6;
+  int mtMaxMatchesPerTrack = 15;
   float mtMaxChi2TrCl = 12.;
   float mtPrelCurveNSigma = 16.f;
   float mtNSigma2Crude[5] = {9.f, 9.f, 9.f, 9.f, 9.f};
   float mtPrelDiffMargin2[5] = {0.f, 0.f, 0.f, 0.f, 0.f}; // extra sys error for crude chi2 (diagonals only) calculation
-  float mtMaxMatchesPerTrack = 15;
   float mtMaxChi2NormRefit = 2.5f;
   float mtMaxChi2Crude = 25.f;
   float mtMaxChi2Match = 6.f; // 12.f
