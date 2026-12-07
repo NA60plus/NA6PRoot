@@ -31,6 +31,14 @@ class NA6PMatch : public NA6PTrackParCov
   void setChi2Match(float c) { mChi2Match = c; }
   float getChi2Match() const { return mChi2Match; }
 
+  // Ambiguity of the match: matching chi2 of the best other candidate of the same MS track still available (VT track not yet
+  // used by another match) at the acceptance of this match, minus mChi2Match; 99 if there is no such candidate.
+  // It is negative if a candidate with a lower chi2 is still available, i.e. it failed the refit.
+  void setChi2Gap(float g) { mChi2Gap = g; }
+  float getChi2Gap() const { return mChi2Gap; }
+  void setNCandidates(int n) { mNCand = n; }
+  int getNCandidates() const { return mNCand; }
+
   int getNClusters() const { return mNClusters; }
   void setNClusters(int n) { mNClusters = n; }
 
@@ -48,8 +56,10 @@ class NA6PMatch : public NA6PTrackParCov
   int mIndexVT = -1;      // index of the VT Track
   int mIndexMS = -1;      // index of the MS Track
   int8_t mNClusters = 0;  // total number of clusters
+  float mChi2Gap = 99.f;  // matching chi2 of the best other candidate of the MS track minus mChi2Match
+  int8_t mNCand = 0;      // number of VT candidates kept for the MS track (all, whether or not still available)
 
-  ClassDefNV(NA6PMatch, 2)
+  ClassDefNV(NA6PMatch, 3)
 };
 
 #endif
