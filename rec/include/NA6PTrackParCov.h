@@ -65,7 +65,7 @@ class NA6PTrackParCov : public NA6PTrackPar
 
   using NA6PTrackPar::NA6PTrackPar;
   using MatrixD5 = ROOT::Math::SMatrix<double, 5, 5>;
-  using MatrixD5Sym = ROOT::Math::SMatrix<double, 5>;
+  using MatrixD5Sym = ROOT::Math::SMatrix<double, 5, 5, ROOT::Math::MatRepSym<double, 5>>;
 
   NA6PTrackParCov() = default;
   NA6PTrackParCov(const NA6PTrackParCov& src) = default;
