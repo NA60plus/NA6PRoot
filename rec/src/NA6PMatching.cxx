@@ -331,6 +331,11 @@ void NA6PMatching::runDataMatching()
   for (int iMS = 0; iMS < (int)mSelIDMS.size(); iMS++) { // build matching candidates for each muon
     buildMatchingCandidates(iMS);
   }
+  // candidates of each MS track, to store the ambiguity of the accepted match
+  std::vector<std::vector<std::pair<int, float>>> candPerMS(mSelIDMS.size());
+  for (const auto& mtc : mMatchRecords) {
+    candPerMS[mtc.msID].emplace_back(mtc.vtID, mtc.chi2Match);
+  }
   std::sort(mMatchRecords.begin(), mMatchRecords.end(), [](const auto& a, const auto& b) { return a.chi2Match < b.chi2Match; });
   // now we have select the best mutual matches, discarding already validated tracks
   for (const auto& mtc : mMatchRecords) {
@@ -338,6 +343,19 @@ void NA6PMatching::runDataMatching()
       continue;
     }
     if (fitAndStoreMatchedTrack(mSelIDVT[mtc.vtID], mSelIDMS[mtc.msID], mtc.chi2Match)) { // register if good fit and flag tracks as used
+      // ambiguity: only the other candidates of this MS track whose VT track is still available at the acceptance of this match
+      // count as competitors (VT tracks already taken by better matches of other MS tracks are excluded; a candidate which failed
+      // the refit is still available, and if its chi2 is lower than that of the accepted one the gap is negative)
+      bool hasOther = false;
+      float chi2Other = 0.f;
+      for (const auto& cand : candPerMS[mtc.msID]) {
+        if (cand.first != mtc.vtID && mSelIDVT[cand.first] >= 0 && (!hasOther || cand.second < chi2Other)) {
+          chi2Other = cand.second;
+          hasOther = true;
+        }
+      }
+      mMatchedTracks.back().setChi2Gap(hasOther ? chi2Other - mtc.chi2Match : 99.f);
+      mMatchedTracks.back().setNCandidates(std::min<int>(127, candPerMS[mtc.msID].size()));
       mSelIDVT[mtc.vtID] = -1;
       mSelIDMS[mtc.msID] = -1;
     }
