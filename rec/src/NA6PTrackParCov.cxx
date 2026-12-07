@@ -860,6 +860,23 @@ bool NA6PTrackParCov::correctForMaterial(float x2x0, float xrho, float density, 
 }
 
 //______________________________________________
+static double chi2FromInverse(const NA6PTrackParCov& a, const NA6PTrackParCov& b, const NA6PTrackParCov::MatrixD5Sym& covInv)
+{
+  // chi2 = d^T * covInv * d for d = a - b, with covInv the inverse of the combined (symmetric) covariance
+  double diff[5], chi2 = 0.;
+  for (int i = 0; i < 5; i++) {
+    diff[i] = a.getParam(i) - b.getParam(i);
+  }
+  for (int i = 0; i < 5; i++) {
+    chi2 += diff[i] * diff[i] * covInv(i, i);
+    for (int j = 0; j < i; j++) {
+      chi2 += 2. * diff[i] * diff[j] * covInv(i, j);
+    }
+  }
+  return chi2;
+}
+
+//______________________________________________
 float NA6PTrackParCov::getPredictedChi2(const NA6PTrackParCov& rhs) const
 {
   MatrixD5Sym cov; // perform matrix operations in double!
@@ -877,17 +894,7 @@ float NA6PTrackParCov::getPredictedChi2Quiet(const NA6PTrackParCov& rhs) const
   if (!cov.Invert()) {
     return 2.f / kTinyF;
   }
-  double chi2diag = 0., chi2ndiag = 0., diff[5];
-  for (int i = 5; i--;) {
-    diff[i] = getParam(i) - rhs.getParam(i);
-    chi2diag += diff[i] * diff[i] * cov(i, i);
-  }
-  for (int i = 5; i--;) {
-    for (int j = i; j--;) {
-      chi2ndiag += diff[i] * diff[j] * cov(i, j);
-    }
-  }
-  return chi2diag + 2. * chi2ndiag;
+  return chi2FromInverse(*this, rhs, cov);
 }
 
 //______________________________________________
@@ -915,17 +922,7 @@ float NA6PTrackParCov::getPredictedChi2(const NA6PTrackParCov& rhs, MatrixD5Sym&
     LOG(warning) << "Cov.matrix inversion failed: " << covToSet;
     return 2.f / kTinyF;
   }
-  double chi2diag = 0., chi2ndiag = 0., diff[5];
-  for (int i = 5; i--;) {
-    diff[i] = getParam(i) - rhs.getParam(i);
-    chi2diag += diff[i] * diff[i] * covToSet(i, i);
-  }
-  for (int i = 5; i--;) {
-    for (int j = i; j--;) {
-      chi2ndiag += diff[i] * diff[j] * covToSet(i, j);
-    }
-  }
-  return chi2diag + 2. * chi2ndiag;
+  return chi2FromInverse(*this, rhs, covToSet);
 }
 
 //______________________________________________
