@@ -95,7 +95,7 @@ int main(int argc, char** argv)
     add_option("doTrackletVertex,vert", bpo::value<bool>()->default_value(true), "run tracklet vertexer");
     add_option("doVTTracking,vt", bpo::value<bool>()->default_value(true), "run VT tracker");
     add_option("allowHolesInVTTracks,holesVT", bpo::value<bool>()->default_value(false), "allow holes in VT tracks");
-    add_option("rejectNearbyElectronHitsInMS,elems", bpo::value<bool>()->default_value(false), "reject delta electron hits in MS");
+    add_option("rejectNearbyElectronHitsInMS,elems", bpo::value<bool>()->default_value(false), "reject delta electron hits in MS (uses MC truth: for MC studies only, not applicable to real data)");
     add_option("doMSTracking,ms", bpo::value<bool>()->default_value(true), "run MS tracker");
     add_option("doMatching,mt", bpo::value<bool>()->default_value(true), "run matching between VT and MS");
     opt_all.add(opt_general).add(opt_hidden);
