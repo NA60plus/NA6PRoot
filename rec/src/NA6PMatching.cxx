@@ -150,7 +150,7 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
   int nCand = 0;
   for (auto it = lower; it != upper; ++it) {
     const auto& vtTrackOut = (*hVerTelTrackPtr)[*it].getOuterParam();
-    // crude check in diagonals only
+    // crude check in diagonals only, over mNDOF params (4 if B=0, where q/p is not measured)
     float chi2Crude = 0.f, chi2Match = 0.f;
     std::array<float, 5> nsig2 = {};
     for (int i = 0; i < mNDOF; i++) {
@@ -162,7 +162,7 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
       }
       chi2Crude += nsig2[i];
     }
-    if (chi2Crude > mRecoParam->mtMaxChi2Crude) { // full chi2 calculation
+    if (chi2Crude > mRecoParam->mtMaxChi2Crude) { // failed crude check: skip the candidate, the full chi2 is calculated only for the survivors
       continue;
     }
     chi2Match = msTrack.getPredictedChi2(vtTrackOut);

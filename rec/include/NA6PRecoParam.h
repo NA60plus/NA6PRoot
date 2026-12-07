@@ -98,7 +98,7 @@ struct NA6PRecoParam : public na6p::conf::ConfigurableParamHelper<NA6PRecoParam>
   float mtPrelDiffMargin2[5] = {0.f, 0.f, 0.f, 0.f, 0.f}; // extra sys error for crude chi2 (diagonals only) calculation
   float mtMaxChi2NormRefit = 2.5f;
   float mtMaxChi2Crude = 25.f;
-  float mtMaxChi2Match = 6.f; // 12.f
+  float mtMaxChi2Match = 15.f; // full chi2 with the complete cov. matrix, ~99% quantile for 5 dof
 
   bool mtUseLinRefOut = true;
   bool mtUseLinRefInw = false;
