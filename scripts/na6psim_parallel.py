@@ -2,6 +2,7 @@
 
 import configparser
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -223,6 +224,20 @@ def merge_outputs(tmp_root, final_out, chunks):
         src = worker_dirs[0] / name
         if src.exists():
             shutil.copy2(src, final_out / name)
+
+    # the layout written by the worker refers to its temporary output_dir: point it to the final one (final_out is absolute)
+    layout = final_out / "na6pLayout.ini"
+    if layout.exists():
+        section = None
+        lines = []
+        for line in layout.read_text().splitlines(keepends=True):
+            sec = re.match(r"[ \t]*\[([^\]]*)\]", line)
+            if sec:
+                section = sec.group(1).strip()
+            elif section == "keyval":
+                line = re.sub(r"^([ \t]*output_dir[ \t]*=).*?(\r?\n?)$", lambda m: f"{m.group(1)}{final_out}{m.group(2)}", line)
+            lines.append(line)
+        layout.write_text("".join(lines))
 
 
 def split_wrapper_args(argv):
