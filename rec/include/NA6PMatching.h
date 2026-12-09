@@ -64,7 +64,7 @@ class NA6PMatching : public NA6PReconstruction
   bool fitAndStoreMatchedTrack(int vtIdx, int msIdx, float matchChi2);
 
  private:
-  void addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr);
+  void addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr, int layerLimit);
   void runMCMatching();
   void runDataMatching();
   void prefilterTracks();

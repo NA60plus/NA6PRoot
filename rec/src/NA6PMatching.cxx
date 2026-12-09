@@ -1,6 +1,7 @@
 // NA6PCCopyright
 
 #include "NA6PMatching.h"
+#include "NA6PLayoutParam.h"
 #include <TFile.h>
 #include <TTree.h>
 #include <TH1D.h>
@@ -126,10 +127,10 @@ void NA6PMatching::propToZMatching(std::vector<NA6PTrack>& tracks, float z, bool
   }
 };
 
-void NA6PMatching::addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr)
+void NA6PMatching::addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr, int layerLimit)
 {
   uint32_t cmap = trk.getClusterMap();
-  for (int lr = 0; lr < NA6PTrack::kMaxLr; ++lr) {
+  for (int lr = 0; lr < std::min(layerLimit, NA6PTrack::kMaxLr); ++lr) {
     if (cmap & (1u << lr)) {
       mTrackFitter->addCluster((*clusPtr)[trk.getClusterIndex(lr)]);
     }
@@ -244,8 +245,10 @@ bool NA6PMatching::fitAndStoreMatchedTrack(int vtIdx, int msIdx, float chi2Match
   const NA6PTrack& vtTrk = (*hVerTelTrackPtr)[vtIdx];
   const NA6PTrack& msTrk = (*hMuonSpecTrackPtr)[msIdx];
   mTrackFitter->cleanupAndStartFit();
-  addClustersToFitter(vtTrk, hVerTelClusPtr);
-  addClustersToFitter(msTrk, hMuonSpecClusPtr);
+  const auto& layout = NA6PLayoutParam::Instance();
+  const int firstMID = layout.nVerTelPlanes + layout.nMSPlanes - 2;
+  addClustersToFitter(vtTrk, hVerTelClusPtr, NA6PTrack::kMaxLr);
+  addClustersToFitter(msTrk, hMuonSpecClusPtr, firstMID); // exclude the MID clusters
 
   auto& matchedTrack = mMatchedTracks.emplace_back();
   mTrackFitter->setMaxChi2Cl(mRecoParam->mtMaxChi2TrCl); // RSTODO make this general init
