@@ -20,6 +20,8 @@ void runGlauberMC(int tottry = 20000,
   nucB.setMinimumDistanceBetweenNucleons(0.4);
 
   NA6PGlauber gl(nucA, nucB, sigmb);
+  std::string configString = gl.printConfiguration();
+  TNamed* string4outroot = new TNamed("configString", configString.c_str());
 
   TH1F* hNColl = new TH1F("hNColl", ";N_{coll};entries", 100, 0, 2000);
   TH1F* hNPart = new TH1F("hNPart", ";N_{part};entries", 100, 0, 500);
@@ -56,6 +58,7 @@ void runGlauberMC(int tottry = 20000,
 
   TFile* filout = new TFile("glauberMC.root", "recreate");
   filout->cd();
+  string4outroot->Write();
   tree->Write();
   filout->Close();
 

@@ -5,13 +5,14 @@
 #include <TAxis.h>
 #include <TArc.h>
 #include <TNtuple.h>
+#include <TNamed.h>
 #include <TH2.h>
 #include "NA6PNuclearShape.h"
 #include "NA6PGlauber.h"
 
 void runOpticalGlauber(float bmin = 0,
                        float bmax = 18,
-                       int nstep = 72,
+                       int nSteps = 72,
                        bool doProfiles = false)
 {
 
@@ -21,10 +22,13 @@ void runOpticalGlauber(float bmin = 0,
   float sigmb = 60.;
 
   NA6PGlauber gl(nucA, nucB, sigmb);
+  std::string configString = gl.printConfiguration();
   TNtuple* nt = new TNtuple("nt", "nt", "b:Ta:Tb:TaTb:sigmain:xmed:ymed:xrms:yrms:ecc:part:coll:pdensmed:pdensmax:L");
   float array[20];
   FILE* fil;
   fil = fopen("glauber_optical.txt", "w");
+  fprintf(fil, "%s\n\n", configString.c_str());
+  TNamed* string4outroot = new TNamed("configString", configString.c_str());
   fprintf(fil,
           " %7s %9s %9s %8s %8s %8s %8s %9s %9s %9s %9s %10s %11s %10s %11s %9s\n",
           "b", "Tab", "ProbInt", "<x>", "<y>", "<x2>", "<y2>",
@@ -35,13 +39,13 @@ void runOpticalGlauber(float bmin = 0,
   float APro = nucA.getA();
   float ATgt = nucB.getA();
 
-  float db = (bmax - bmin) / nstep;
+  float db = (bmax - bmin) / nSteps;
   TGraph* gpar = new TGraph();
   TGraph* gcol = new TGraph();
 
   std::vector<float> bForProfiles;
 
-  for (int ib = 0; ib < nstep; ++ib) {
+  for (int ib = 0; ib < nSteps; ++ib) {
     float b = bmin + ib * db;
     if (std::abs(std::floor(b) - b) < 0.001) {
       bForProfiles.push_back(b);
@@ -177,6 +181,7 @@ void runOpticalGlauber(float bmin = 0,
 
   TFile* fnt = new TFile("glauber_optical.root", "recreate");
   fnt->cd();
+  string4outroot->Write();
   nt->Write();
   if (doProfiles) {
     for (int j = 0; j < nProfs; ++j) {

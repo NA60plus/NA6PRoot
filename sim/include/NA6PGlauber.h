@@ -121,6 +121,8 @@ class NA6PGlauber : public TObject
 
   GlauberEvent generateEvent(double bmin = -1., double bmax = -1., bool storePositions = false);
 
+  std::string printConfiguration() const;
+
  private:
   NA6PNuclearShape mNuclA;
   NA6PNuclearShape mNuclB;

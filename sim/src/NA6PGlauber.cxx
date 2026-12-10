@@ -287,3 +287,9 @@ NA6PGlauber::GlauberEvent NA6PGlauber::generateEvent(double bmin, double bmax, b
   event.eccentricity = ecc;
   return event;
 }
+
+std::string NA6PGlauber::printConfiguration() const
+{
+  return fmt::format("Projectile: Z={} A={}; Target: Z={} A={}; sigmaNN={} mb",
+                     mNuclA.getZ(), mNuclA.getA(), mNuclB.getZ(), mNuclB.getA(), mSigmamb);
+}
