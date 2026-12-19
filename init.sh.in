@@ -1,22 +1,22 @@
 #!/bin/bash
 
 # Set the root directory for the project
-export @PROJECT_NAME@_ROOT=@CMAKE_INSTALL_PREFIX@
+export @PROJECT_NAME@_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 # Add include directory to ROOT_INCLUDE_PATH if not already present
-if [[ ":$ROOT_INCLUDE_PATH:" != *":@CMAKE_INSTALL_PREFIX@/include:"* ]]; then
-    export ROOT_INCLUDE_PATH="${ROOT_INCLUDE_PATH:+$ROOT_INCLUDE_PATH:}@CMAKE_INSTALL_PREFIX@/include"
+if [[ ":${ROOT_INCLUDE_PATH:-}:" != *":${@PROJECT_NAME@_ROOT}/include:"* ]]; then
+    export ROOT_INCLUDE_PATH="${@PROJECT_NAME@_ROOT}/include${ROOT_INCLUDE_PATH:+:$ROOT_INCLUDE_PATH}"
 fi
 
 # Add bin directory to PATH if not already present
-if [[ ":$PATH:" != *":@CMAKE_INSTALL_PREFIX@/bin:"* ]]; then
-    export PATH="${PATH:+$PATH:}@CMAKE_INSTALL_PREFIX@/bin"
+if [[ ":${PATH:-}:" != *":${@PROJECT_NAME@_ROOT}/bin:"* ]]; then
+    export PATH="${@PROJECT_NAME@_ROOT}/bin${PATH:+:$PATH}"
 fi
 
 # Add lib directory to LD_LIBRARY_PATH if not already present
-if [[ ":$LD_LIBRARY_PATH:" != *":@CMAKE_INSTALL_PREFIX@/lib:"* ]]; then
-    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}@CMAKE_INSTALL_PREFIX@/lib"
+if [[ ":${LD_LIBRARY_PATH:-}:" != *":${@PROJECT_NAME@_ROOT}/lib:"* ]]; then
+    export LD_LIBRARY_PATH="${@PROJECT_NAME@_ROOT}/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
 # set geant4 env.vars
-eval $(geant4-config --sh)
+eval "$(geant4-config --sh)"
