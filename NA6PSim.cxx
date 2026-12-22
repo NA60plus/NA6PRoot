@@ -128,7 +128,8 @@ int main(int argc, char** argv)
   magField->loadField();
   magField->setAsGlobalField();
 
-  auto runConfig = new TG4RunConfiguration("geomRoot", "FTFP_BERT");
+  // sequential Geant4 (mtApplication=false): NA6PMC is not MT-safe (no CloneForWorker), parallelism is provided by na6psim_parallel
+  auto runConfig = new TG4RunConfiguration("geomRoot", "FTFP_BERT", "stepLimiter", false, false);
   auto geant4 = new TGeant4("TGeant4", "Geant4 Monte Carlo Engine", runConfig, argc, argv);
 
   TVirtualMC::GetMC()->SetMagField(TGeoGlobalMagField::Instance()->GetField());
