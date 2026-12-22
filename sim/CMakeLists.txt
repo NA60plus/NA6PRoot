@@ -13,6 +13,7 @@ include_directories(${BASE_INCLUDE_DIR})
 include_directories(${ROOT_INCLUDE_DIRS})
 include_directories(${VMC_INCLUDE_DIRS})
 include_directories(${HEPMC3_INCLUDE_DIR})
+include_directories(${PYTHIA8_INCLUDES})
 
 file(GLOB THIS_SOURCES ${THIS_SRC_DIR}/*.cxx)
 file(GLOB THIS_HEADERS ${THIS_INCLUDE_DIR}/*.h)
@@ -26,6 +27,7 @@ set(DICTIONARY_HEADERS
   NA6PMCStack.h
   NA6PGenerator.h
   NA6PGenCutParam.h
+  NA6PFlukaParam.h
   NA6PMCEventHeader.h
   NA6PMCGenHeader.h
   NA6PGenBox.h
@@ -76,6 +78,7 @@ target_link_libraries(${LIB_NAME}
     baseLib
     utilsLib
     HepMC3
+    ${PYTHIA8_LIBRARIES}
 )
 
 # Installation instructions

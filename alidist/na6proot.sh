@@ -38,7 +38,6 @@ cmake_args=(
   -DCMAKE_INSTALL_PREFIX="$INSTALLROOT"
   -DCMAKE_PREFIX_PATH="$prefixes"
   -DWITH_GEANT4_UIVIS=OFF
-  -DWITH_FLUKA=OFF
 )
 [[ ! ${C_COMPILER:-} ]] || cmake_args+=(-DCMAKE_C_COMPILER="$C_COMPILER")
 [[ ! ${CXX_COMPILER:-} ]] || cmake_args+=(-DCMAKE_CXX_COMPILER="$CXX_COMPILER")

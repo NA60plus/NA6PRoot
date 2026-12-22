@@ -15,6 +15,11 @@
 #include "NA6PGenerator.h"
 #include "NA6PVerTelHit.h"
 #include "NA6PVerTelDigitizer.h"
+#include "NA6PMCEngine.h"
+#include "NA6PFlukaParam.h"
+#include "NA6PLayoutParam.h"
+#include "KeyValParam.h"
+#include <TSystem.h>
 #include "TG4RunConfiguration.h"
 #include "TGeant4.h"
 
@@ -41,6 +46,7 @@ int main(int argc, char** argv)
     add_option("generator,g", bpo::value<std::string>()->default_value(""), "generator defintion root C macro, must return NA6PGenerator pointer");
     add_option("user-hooks,u", bpo::value<std::string>()->default_value(""), "root macro C macro with user hooks for initialization");
     add_option("user-vertex,V", bpo::value<std::string>()->default_value(""), "root macro C macro with user method for vertex generation");
+    add_option("engine,e", bpo::value<std::string>()->default_value("TGeant4"), "transport engine: TGeant4 or TFluka (FLUKA_VMC loaded at runtime)");
     add_option("rnd-seed,r", bpo::value<int64_t>()->default_value(-1), "random number seed, <0: generate from time + processID");
     add_option("doDigitization,dig", bpo::value<bool>()->default_value(true), "run hits->digits");
     add_option("digitize-only", bpo::value<bool>()->default_value(false)->implicit_value(true), "only run hits->digits using existing output files");
@@ -128,18 +134,74 @@ int main(int argc, char** argv)
   magField->loadField();
   magField->setAsGlobalField();
 
-  // sequential Geant4 (mtApplication=false): NA6PMC is not MT-safe (no CloneForWorker), parallelism is provided by na6psim_parallel
-  auto runConfig = new TG4RunConfiguration("geomRoot", "FTFP_BERT", "stepLimiter", false, false);
-  auto geant4 = new TGeant4("TGeant4", "Geant4 Monte Carlo Engine", runConfig, argc, argv);
+  auto setupGenerator = [&]() {
+    if (!vm["generator"].as<std::string>().empty()) {
+      mc->setupGenerator(vm["generator"].as<std::string>());
+    } else {
+      LOGP(info, "generator is not set");
+    }
+  };
+
+  const auto engine = na6p::mcengine::parseEngine(vm["engine"].as<std::string>());
+  LOGP(info, "Using transport engine {}", na6p::mcengine::engineName(engine));
+  const auto origCWD = std::filesystem::current_path();
+  TVirtualMC* mcEngine = nullptr;
+  if (engine == na6p::mcengine::MCEngine::Fluka) {
+    // FLUKA runs in its own working directory: everything which may be accessed via a relative path after chdir must be resolved before
+    auto toAbsolute = [&origCWD](const std::string& p) {
+      if (p.empty()) {
+        return p;
+      }
+      std::string s = p;
+      if (char* e = gSystem->ExpandPathName(p.c_str())) {
+        s = e;
+        delete[] e;
+      }
+      std::filesystem::path fp(s);
+      return fp.is_absolute() ? s : (origCWD / fp).lexically_normal().string();
+    };
+    auto outDir = na6p::utils::Str::rectifyDirectory(na6p::conf::KeyValParam::Instance().output_dir);
+    if (outDir.empty()) {
+      outDir = origCWD.string();
+    }
+    na6p::conf::ConfigurableParam::updateFromString(fmt::format("keyval.output_dir={}", outDir));
+    const auto& lpar = NA6PLayoutParam::Instance();
+    for (const auto& [key, val] : {std::pair{"layout.gdmlMagPath", lpar.gdmlMagPath}, std::pair{"layout.materialsCutsFile", lpar.materialsCutsFile}}) {
+      if (!val.empty() && val != toAbsolute(val)) {
+        na6p::conf::ConfigurableParam::setValue(key, toAbsolute(val));
+      }
+    }
+    const auto& fpar = NA6PFlukaParam::Instance();
+    for (const auto& [key, val] : {std::pair{"fluka.coreInputFile", fpar.coreInputFile}, std::pair{"fluka.scoringFile", fpar.scoringFile}, std::pair{"fluka.workDir", fpar.workDir}}) {
+      if (!val.empty() && val != toAbsolute(val)) {
+        na6p::conf::ConfigurableParam::setValue(key, toAbsolute(val));
+      }
+    }
+    auto flukaDir = na6p::mcengine::prepareFlukaWorkDir(outDir, mc->getRandomSeed());
+    std::filesystem::current_path(flukaDir);
+    mcEngine = na6p::mcengine::createFluka(mc->getRandomSeed());
+  } else {
+    // sequential Geant4 (mtApplication=false): NA6PMC is not MT-safe (no CloneForWorker), parallelism is provided by na6psim_parallel
+    auto runConfig = new TG4RunConfiguration("geomRoot", "FTFP_BERT", "stepLimiter", false, false);
+    mcEngine = new TGeant4("TGeant4", "Geant4 Monte Carlo Engine", runConfig, argc, argv);
+  }
 
   TVirtualMC::GetMC()->SetMagField(TGeoGlobalMagField::Instance()->GetField());
   //
-  if (!vm["generator"].as<std::string>().empty()) {
-    mc->setupGenerator(vm["generator"].as<std::string>());
+  if (engine == na6p::mcengine::MCEngine::Fluka) {
+    // as for Geant4 the generator is set up once the engine exists, but from the original directory,
+    // so that the generator macro and its input files are resolved w.r.t. it
+    const auto flukaDir = std::filesystem::current_path();
+    std::filesystem::current_path(origCWD);
+    setupGenerator();
+    std::filesystem::current_path(flukaDir);
   } else {
-    LOGP(info, "generator is not set");
+    setupGenerator();
   }
   mc->init();
+  if (engine == na6p::mcengine::MCEngine::Fluka) {
+    na6p::mcengine::reportFlukaSeed();
+  }
 
   int nEvents = vm["nevents"].as<int32_t>(); // Number of events to simulate
   auto maxEvFromGenerator = mc->canGenerateMaxEvents();
@@ -160,6 +222,9 @@ int main(int argc, char** argv)
     // and add in the NA6PMC::BeginEvent() MiscUtils::reviveStdOut();
     TVirtualMC::GetMC()->ProcessRun(nEvents);
   }
+  if (std::filesystem::current_path() != origCWD) {
+    std::filesystem::current_path(origCWD);
+  }
   if (!vm["disable-write-ini"].as<bool>()) {
     try {
       std::string pth = na6p::utils::Str::rectifyDirectory(na6p::conf::ConfigurableParam::getOutputDir());
@@ -173,7 +238,7 @@ int main(int argc, char** argv)
     }
   }
   //  ~/aliroot/sw/SOURCES/GEANT4_VMC/v5-3/v5-3/examples/Gflash
-  delete geant4;
+  delete mcEngine;
   delete mc;
 
   const bool doHitsToDigits = vm["doDigitization"].as<bool>();

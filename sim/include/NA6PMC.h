@@ -55,8 +55,6 @@ class NA6PMC : public TVirtualMCApplication
   void createKineOutput(const std::string& outDir);
   void closeKineOutput();
   void writeKine();
-  void forceCharmHadronicDecays();
-  void forceJpsiDecays();
 
   NA6PMCStack* getMCStack() { return mStack.get(); }
 
@@ -78,6 +76,8 @@ class NA6PMC : public TVirtualMCApplication
   std::vector<int> mSavID; // tmp vector for selected tracks original indices
   std::vector<std::pair<int, int>> mDtList;
   int mVerbosity = 0;
+  bool mIsFluka = false; // transport engine is TFluka
+  bool mIonWarningDone = false;
   ULong64_t mRandomSeed = 0;
   size_t mEventOffset = 0;
   size_t mEvCount = 0;

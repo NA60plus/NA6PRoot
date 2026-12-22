@@ -11,6 +11,8 @@
 #pragma link C++ class NA6PGenCutParam + ;
 
 #pragma link C++ class na6p::conf::ConfigurableParamHelper < NA6PGenCutParam> + ;
+#pragma link C++ class NA6PFlukaParam + ;
+#pragma link C++ class na6p::conf::ConfigurableParamHelper < NA6PFlukaParam> + ;
 
 #pragma link C++ class NA6PBaseHit + ;
 #pragma link C++ class std::vector < NA6PBaseHit> + ;

@@ -37,7 +37,7 @@ na6psim_parallel --workers 5 -n 20 -g genDimuonBgEvent.C --configKeyValues "keyv
 ```
 
 The wrapper splits the requested event count into contiguous chunks (defined by chunk-specific `--event-offset`, `--skip-events`).
-Each worker runs a separate VMC/TGeant4 process with its own temporary `keyval.output_dir`, `--event-offset`, `--skip-events`, and `--doDigitization false`.
+Each worker runs a separate VMC process (TGeant4 or TFluka, see below) with its own temporary `keyval.output_dir`, `--event-offset`, `--skip-events`, and `--doDigitization false`.
 After all workers finish, ROOT output files are merged into the final `keyval.output_dir`; `geometry.root` and `na6pLayout.ini` are copied from the first worker.
 Unless the original command contains `--doDigitization false`, the wrapper then runs a final `na6psim --digitize-only`
 step in the merged output directory, so digit MC labels use the final event numbering.
@@ -53,6 +53,34 @@ generators which do not override event skipping will run different sequences tha
 
 Before launching workers, `na6psim_parallel` prints the full list of worker commands, their log files, the temporary worker directory,
 and the final merge/digitization directory. Use `--keep-worker-output` to preserve temporary worker directories for inspection after the merge.
+
+## Transport engine: Geant4 (default) or FLUKA
+
+`na6psim --engine TGeant4` (default) or `na6psim --engine TFluka` (short option `-e`) selects the VMC transport engine.
+FLUKA is not linked to NA6PRoot: with `-e TFluka`, `libflukavmc` is loaded at runtime and `TFluka` is created through its ROOT dictionary.
+This requires the FLUKA_VMC package (FLUKA licence needed) in the environment, i.e. `libflukavmc` in the library path and `FLUKADATA` pointing to the FLUKA data files.
+Without them `na6psim -e TFluka` stops with an explicit error.
+
+FLUKA reads and writes fixed-name files in its current directory, so each job runs FLUKA in its own working directory,
+by default `<keyval.output_dir>/fluka_run`; if `fluka.workDir` is set, `<fluka.workDir>/fluka_run_<pid>` is used, so that jobs sharing the same `fluka.workDir` do not collide. It contains links to the `$FLUKADATA` files,
+`fort.11 -> fluka.out`, `fort.15 -> fluka.err`, a private copy of `random.dat` with `fort.1 -> random.dat` (FLUKA reads/rewrites the seeds on unit 1),
+a copy of the core input `coreFlukaVmc.inp` (`fluka.coreInputFile`, default `$NA6PROOT_ROOT/share/data/coreFlukaVmc.inp`)
+and the FLUKA input/output produced by TFluka. Unless the core input already has one, a `RANDOMIZ` card with a seed derived from the job seed (`-r`)
+is added to the copied core input, so FLUKA jobs with different seeds produce different random sequences. The generator is set up from the original directory; before entering the FLUKA directory `na6psim` converts `keyval.output_dir`,
+`layout.gdmlMagPath`, `layout.materialsCutsFile` and the `fluka.*` file paths to absolute paths, so relative paths are interpreted w.r.t. the directory `na6psim` was started from.
+Since every `na6psim_parallel` worker has its own temporary output directory (and a per-process subdirectory is used with an explicit `fluka.workDir`), parallel FLUKA runs do not interfere.
+A work directory left by a previous run is reused: its links and generated inputs are recreated.
+After the initialization `na6psim` logs the `RANDOMIZ` card of the FLUKA input `FlukaVmc.inp` (FLUKA random seed), or warns if there is none.
+
+Other FLUKA settings (`--configKeyValues "fluka.<key>=<value>"`): `lowNeutron` (low energy neutron transport), `scoringFile`, `activationSimulation`,
+`activationHadronCut`, `userStepping` (as in O2 `FlukaParam`) and `decayerTau0Max`.
+
+Differences with respect to Geant4:
+- FLUKA does not transport/decay heavy flavour. The decays are delegated to an external Pythia8 decayer (`NA6PPythia8Decayer`, seeded from `-r`),
+  which applies the same forced decay modes as the Geant4 configuration (D0, D+, Ds, Lc to hadrons, K*0, phi to K pi / K K, J/psi to mu mu).
+  Daughters with c*tau0 above `fluka.decayerTau0Max` (default 10 mm: pi, K, K0s, Lambda, ...) are not decayed by Pythia8 but transported by FLUKA.
+- The medium cuts and process flags of `layout.materialsCutsFile` are passed through `Gstpar`; TFluka ignores (with a warning) those it does not support.
+- Heavy-ion primaries (e.g. a Pb beam from `NA6PGenBeam`) are not validated with TFluka; a warning is printed if they are pushed for transport.
 
 ## Available generators
 

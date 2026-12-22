@@ -1,8 +1,11 @@
 # NA6PRoot recipe overlay
 
 See the top-level [installation instructions](../README.md#installation-with-alibuild)
-for `BITS_PATH` setup and build commands. This directory supplies only the
-NA6PRoot recipe; upstream dependency recipes remain in alisw/alidist.
+for `BITS_PATH` setup and build commands. This directory supplies the
+NA6PRoot recipe and the `NA6PRoot-FLUKA` meta-package (`na6proot-fluka.sh`,
+NA6PRoot plus `FLUKA_VMC`, see
+[Installation with FLUKA](../README.md#installation-with-fluka)); upstream
+dependency recipes remain in alisw/alidist.
 
 ## Dependency choices
 
@@ -11,8 +14,9 @@ including Pythia8 (`pythia`), and the build tools. It does not depend on O2,
 FairRoot or O2PDPSuite. `o2` defaults enable VMC and use C++20. Direct dependencies
 are declared even when they are also transitive dependencies.
 
-FLUKA remains optional in a manual CMake build; `-DWITH_FLUKA=ON` requires it.
-The standard recipe does not install FLUKA or its private VMC backend.
+FLUKA is not a build dependency: `na6psim --engine TFluka` loads FLUKA_VMC at
+runtime (see [sim/README.md](../sim/README.md)). The standard recipe does not
+install FLUKA or its private VMC backend.
 
 The installed top-level `init.sh` determines its prefix from its own location,
 so it can also be sourced after aliBuild stages or relocates the installation.
@@ -45,8 +49,8 @@ Run these checks when no other build is using the selected work directory:
 5. Check an installation relocated by aliBuild: module activation and the
    installed `init.sh` must reference the relocated prefix. Check both executable
    library resolution and ROOT dictionary loading.
-6. Configure a separate manual CMake build with FLUKA unavailable: the default
-   must succeed, while `-DWITH_FLUKA=ON` must report the missing dependency.
+6. Without FLUKA in the environment, `na6psim --engine TFluka` must stop with
+   a clear message that FLUKA_VMC / `FLUKADATA` is not available.
 
 These are integration checks, not guarantees established by static recipe
 validation. No dependency versions are overridden by this overlay; retain the

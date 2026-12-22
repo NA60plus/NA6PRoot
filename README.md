@@ -18,7 +18,10 @@ with the dependency recipes from [alisw/alidist](https://github.com/alisw/alidis
 O2 and O2PDPSuite are not dependencies. Pythia8 is mandatory (its alidist package
 is named `pythia`). The recipe uses the `o2` defaults for C++20 and VMC support,
 and builds NA6PRoot with Geant4 UI/visualisation disabled and without requiring
-FLUKA. FLUKA needs separately accessible packages and is outside this recipe.
+FLUKA. FLUKA needs separately accessible packages and is outside this recipe;
+it is loaded at runtime when `na6psim --engine TFluka` is used (see [sim/README.md](sim/README.md)).
+To install NA6PRoot together with FLUKA, use the `NA6PRoot-FLUKA` meta-package,
+see [Installation with FLUKA](#installation-with-fluka).
 
 Install aliBuild and the host prerequisites following the
 [aliBuild instructions](https://alisw.github.io/alibuild/quick.html).
@@ -131,6 +134,97 @@ Both examples require `$NA6PRootSrc/alidist/na6proot.sh` to be present in the
 checkout. Missing dependencies are installed automatically; existing packages
 are reused when their aliBuild configuration matches. Each `export` above is
 a separate command, with no trailing backslash.
+
+### Installation with FLUKA
+
+> **Current status:** the build requires read access to the private CERN GitLab
+> repositories `ALICEDevOps/FLUKA` and `ALICEPrivateExternals/FLUKA_VMC`
+> (see below). With FLUKA 4-5.1 the `--engine TFluka` simulation has been
+> run successfully with the box generator (hits and digits produced,
+> reproducible with a fixed seed). It is not yet validated physics-wise
+> against Geant4.
+
+The FLUKA transport engine (`na6psim --engine TFluka`) is optional and is not a
+dependency of the `NA6PRoot` package: NA6PRoot never links FLUKA, it loads
+`libflukavmc` at runtime. The meta-package recipe
+`$NA6PRootSrc/alidist/na6proot-fluka.sh` (package `NA6PRoot-FLUKA`) builds
+NA6PRoot together with the alidist `FLUKA` and `FLUKA_VMC` packages and provides
+a module which loads all of them.
+
+FLUKA is proprietary. NA6PRoot needs the ALICE version of FLUKA, adapted for use
+with VMC, which the alidist `FLUKA` recipe fetches from
+<https://gitlab.cern.ch/ALICEDevOps/FLUKA.git>; the `FLUKA_VMC` recipe fetches the
+VMC interface from <https://gitlab.cern.ch/ALICEPrivateExternals/FLUKA_VMC.git>.
+Both repositories are private: read access to them has to be requested from their
+administrators (ALICE DevOps / ALICE simulation), and a FLUKA licence is
+required. Building FLUKA also needs `gfortran`. Users without access keep building
+the plain `NA6PRoot` package as described above.
+
+aliBuild clones non-interactively, so the `https://gitlab.cern.ch/...` URLs of the
+recipes fail unless git has stored credentials for gitlab.cern.ch. There are two
+ways to provide the sources.
+
+**Option A: let git use SSH.** With an SSH key registered in gitlab.cern.ch,
+redirect the HTTPS URLs to SSH and check the access:
+
+```bash
+git config --global url."ssh://git@gitlab.cern.ch:7999/".insteadOf "https://gitlab.cern.ch/"
+git ls-remote https://gitlab.cern.ch/ALICEDevOps/FLUKA.git | head -1
+git ls-remote https://gitlab.cern.ch/ALICEPrivateExternals/FLUKA_VMC.git | head -1
+```
+
+Both commands must print a commit hash; "project could not be found or you don't
+have permission" means that access to this repository has to be requested first.
+
+**Option B: clone the sources manually into `$NA6P_WORKSPACE`.** aliBuild builds
+a package from a checkout named after the package in the directory given with
+`-C` (development mode), instead of cloning it. Clone both repositories once,
+interactively (git asks for your CERN credentials), at the tags used by the
+alidist recipes:
+
+```bash
+FLUKA_TAG=$(sed -n 's/^tag: *"\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$ALIBUILD_CONFIG_DIR/fluka.sh")
+FLUKA_VMC_TAG=$(sed -n 's/^tag: *"\{0,1\}\([^"]*\)"\{0,1\}/\1/p' "$ALIBUILD_CONFIG_DIR/fluka_vmc.sh")
+echo "FLUKA: $FLUKA_TAG  FLUKA_VMC: $FLUKA_VMC_TAG"   # e.g. 4-5.1-vmc1 for both
+cd "$NA6P_WORKSPACE"
+git clone -b "$FLUKA_TAG" https://gitlab.cern.ch/ALICEDevOps/FLUKA.git FLUKA
+git clone -b "$FLUKA_VMC_TAG" https://gitlab.cern.ch/ALICEPrivateExternals/FLUKA_VMC.git FLUKA_VMC
+```
+
+The directory names must be exactly `FLUKA` and `FLUKA_VMC`. aliBuild then builds
+whatever is checked out there, without checking the recipe tag, so the packages
+get versions like `FLUKA_VMC/<hash>-local1`. When alidist moves to a new tag,
+update the checkouts with `git -C FLUKA fetch --tags && git -C FLUKA checkout <new tag>`
+(and the same for `FLUKA_VMC`). Removing the two directories switches back to the
+tagged sources of the recipes (which then require Option A).
+
+With the same variables and `BITS_PATH` as above, build and enter the
+meta-package instead of `NA6PRoot`:
+
+```bash
+export BITS_PATH="$NA6PRootSrc/alidist${BITS_PATH:+:$BITS_PATH}"
+aliBuild build NA6PRoot-FLUKA --defaults o2 -C "$NA6P_WORKSPACE" -c "$ALIBUILD_CONFIG_DIR" -w "$ALIBUILD_WORK_DIR" -j 5
+alienv enter NA6PRoot-FLUKA/latest
+```
+
+The meta-package uses the same `NA6PRoot` build (same defaults and hash) as the
+plain installation: an already built NA6PRoot and its dependencies are reused,
+only FLUKA, FLUKA_VMC and the meta-package itself are added. If FLUKA_VMC is
+already installed in the work directory, the equivalent alternative is
+`alienv enter NA6PRoot/latest FLUKA_VMC/latest`.
+
+The FLUKA_VMC module sets `FLUKADATA` and puts `libflukavmc` in the library path,
+which is all `na6psim` needs. A test run in a separate directory:
+
+```bash
+mkdir -p "$NA6PRUNDIR"
+cd "$NA6PRUNDIR"
+na6psim -e TFluka -n 5 -g "$NA6PROOT_ROOT/share/test/genbox.C+"
+```
+
+FLUKA runs in its own working directory, by default `fluka_run/` inside
+`keyval.output_dir`; see [sim/README.md](sim/README.md) for FLUKA settings and
+current limitations.
 
 ## Manual CMake installation
 
