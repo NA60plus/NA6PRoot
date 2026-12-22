@@ -37,7 +37,7 @@ bool NA6PMuonSpecReconstruction::initTracker()
     mMSTracker->setDoOutwardPropagation(true);
     const auto& layout = NA6PLayoutParam::Instance();
     const int firstMIDPlane = layout.nMSPlanes - 2;
-    mMSTracker->setZForOutwardPropagation(layout.shiftMS[2] + layout.posMSPlaneZ[firstMIDPlane] - layout.thicknessMSPlane[firstMIDPlane] / 2.f);
+    mMSTracker->setZForOutwardPropagation(layout.shiftMS[2] + layout.posMSPlaneZ[firstMIDPlane - 1]);
   }
   createTracksOutput();
   return true;
@@ -236,7 +236,9 @@ void NA6PMuonSpecReconstruction::runMSTrackMIDTrackletMatching()
   };
 
   int nTrks = trks.size();
-  int firstMID = layout.nVerTelPlanes + layout.nMSPlanes - 2;
+  const int firstMIDPlane = layout.nMSPlanes - 2;
+  const int firstMID = layout.nVerTelPlanes + firstMIDPlane;
+  const float midEntranceZ = layout.shiftMS[2] + layout.posMSPlaneZ[firstMIDPlane] - layout.thicknessMSPlane[firstMIDPlane] / 2.f;
   std::vector<std::pair<NA6PMuonSpecCluster, NA6PMuonSpecCluster>> trkltsMID = mMSTracker->findTracklets(firstMID, firstMID + 1, clusters, mPrimaryVertex);
   int nTrklets = trkltsMID.size();
   NA6PFastTrackFitter* fitter = mMSTracker->getTrackFitter();
@@ -258,8 +260,8 @@ void NA6PMuonSpecReconstruction::runMSTrackMIDTrackletMatching()
     for (int jT = 0; jT < nTrks; jT++) {
       const auto& tr = trks[jT].trackFitFast;
       auto& trOutCopy = outTrProp.emplace_back(tr.getOuterParam());
-      if (!trOutCopy.isValid()) { // outward propagation is done in the ca tracking
-        LOGP(debug, "Track {} has invalid outward propagated parameters, skipping matching", jT);
+      if (!trOutCopy.isValid() || !Propagator::Instance()->propagateToZ(trOutCopy, midEntranceZ, fitter->getPropOpt())) {
+        LOGP(debug, "Could not propagate outward parameters of track {} to MID, skipping matching", jT);
         continue;
       }
       for (int jS = 0; jS < nTrklets; jS++) {
@@ -354,7 +356,6 @@ void NA6PMuonSpecReconstruction::runMSTrackMIDTrackletMatching()
     auto& trMSMID = mTracks.back();
     trMSMID.setInwardParam(refitInw);
     trMSMID.setChi2(chi2Refit);
-    trMSMID.setOuterParam(trOut);
     trMSMID.resetClusters();
     fitter->addClustersToTrack(trMSMID);
     if (param.msDoConstrainedTrack) {
