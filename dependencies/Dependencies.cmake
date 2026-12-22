@@ -28,17 +28,7 @@ else()
   find_package(Geant4 REQUIRED)
 endif()
 
-option(WITH_FLUKA "Require the optional FLUKA VMC backend" OFF)
-if(WITH_FLUKA)
-  find_package(FlukaVMC REQUIRED)
-  set_package_properties(FlukaVMC PROPERTIES TYPE REQUIRED)
-  if(NOT FlukaVMC_FOUND)
-    message(FATAL_ERROR "FlukaVMC not found. Please set FlukaVMC_DIR to the directory containing FlukaVMCConfig.cmake.")
-  endif()
-else()
-  find_package(FlukaVMC QUIET)
-  set_package_properties(FlukaVMC PROPERTIES TYPE OPTIONAL)
-endif()
+# FLUKA (FLUKA_VMC) is not needed at build time: na6psim --engine TFluka loads libflukavmc at runtime
 
 #----------------------------------------------------------------------------
 # Setup Geant4 include directories and compile definitions
@@ -64,6 +54,3 @@ include_directories(${Boost_INCLUDE_DIRS})
 include_directories(${VMC_INCLUDE_DIRS})
 include_directories(${Geant4VMC_INCLUDE_DIRS})
 include_directories(${VGM_INCLUDE_DIRS})
-if(FlukaVMC_FOUND)
-  include_directories(${FlukaVMC_INCLUDE_DIR})
-endif()

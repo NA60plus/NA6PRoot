@@ -12,6 +12,7 @@
 #include "NA6PLayoutParam.h"
 #include "NA6PTGeoHelper.h"
 #include "NA6PGenCutParam.h"
+#include "NA6PMCEngine.h"
 #include <TSystem.h>
 #include <TGeoManager.h>
 #include <TVirtualMC.h>
@@ -87,8 +88,9 @@ void NA6PMC::AddParticles()
   callUserHook(UserHook::ADDParticles, true); // call at entry
   //
   addSpecialParticles(); // copied from O2
-  forceCharmHadronicDecays();
-  forceJpsiDecays();
+  if (!mIsFluka) {
+    na6p::mcengine::applyForcedDecaysVMC(); // with FLUKA the forced decays are applied by the external Pythia8 decayer
+  }
   callUserHook(UserHook::ADDParticles, false); // call at entry
 }
 
@@ -103,81 +105,6 @@ void NA6PMC::AddIons()
   callUserHook(UserHook::ADDIons, false); // call at entry
 }
 
-void NA6PMC::forceCharmHadronicDecays()
-{
-  int D0_decay_mode[6][3] = {{0}};
-  float D0_BR[6] = {100.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-  D0_decay_mode[0][0] = -321; // K-
-  D0_decay_mode[0][1] = 211;  // pi+
-  TVirtualMC::GetMC()->SetDecayMode(421, D0_BR, D0_decay_mode);
-  int D0bar_decay_mode[6][3] = {{0}};
-  D0bar_decay_mode[0][0] = 321;  // K+
-  D0bar_decay_mode[0][1] = -211; // pi-
-  TVirtualMC::GetMC()->SetDecayMode(-421, D0_BR, D0bar_decay_mode);
-  //
-  int Dp_decay_mode[6][3] = {{0}};
-  float Dp_BR[6] = {100.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-  Dp_decay_mode[0][0] = -321; // K-
-  Dp_decay_mode[0][1] = 211;  // pi+
-  Dp_decay_mode[0][2] = 211;  // pi+
-  TVirtualMC::GetMC()->SetDecayMode(411, Dp_BR, Dp_decay_mode);
-  int Dm_decay_mode[6][3] = {{0}};
-  Dm_decay_mode[0][0] = 321;  // K+
-  Dm_decay_mode[0][1] = -211; // pi-
-  Dm_decay_mode[0][2] = -211; // pi-
-  TVirtualMC::GetMC()->SetDecayMode(-411, Dp_BR, Dm_decay_mode);
-  //
-  int Dsp_decay_mode[6][3] = {{0}};
-  float Ds_BR[6] = {90.f, 10.f, 0.f, 0.f, 0.f, 0.f};
-  Dsp_decay_mode[0][0] = 333;  // phi
-  Dsp_decay_mode[0][1] = 211;  // pi+
-  Dsp_decay_mode[1][0] = -313; // K*0bar
-  Dsp_decay_mode[1][1] = 321;  // K+
-  TVirtualMC::GetMC()->SetDecayMode(431, Ds_BR, Dsp_decay_mode);
-  int Dsm_decay_mode[6][3] = {{0}};
-  Dsm_decay_mode[0][0] = 333;  // phi
-  Dsm_decay_mode[0][1] = -211; // pi-
-  Dsm_decay_mode[1][0] = 313;  // K*0
-  Dsm_decay_mode[1][1] = -321; // K-
-  TVirtualMC::GetMC()->SetDecayMode(-431, Ds_BR, Dsm_decay_mode);
-  int Kstar_decay_mode[6][3] = {{0}};
-  float Kstar_BR[6] = {100.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-  Kstar_decay_mode[0][0] = 321;  // K+
-  Kstar_decay_mode[0][1] = -211; // pi-
-  TVirtualMC::GetMC()->SetDecayMode(313, Kstar_BR, Kstar_decay_mode);
-  int Kstarbar_decay_mode[6][3] = {{0}};
-  Kstarbar_decay_mode[0][0] = -321; // K-
-  Kstarbar_decay_mode[0][1] = 211;  // pi+
-  TVirtualMC::GetMC()->SetDecayMode(-313, Kstar_BR, Kstarbar_decay_mode);
-  int Phi_decay_mode[6][3] = {{0}};
-  float Phi_BR[6] = {100.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-  Phi_decay_mode[0][0] = 321;  // K+
-  Phi_decay_mode[0][1] = -321; // K-
-  TVirtualMC::GetMC()->SetDecayMode(333, Phi_BR, Phi_decay_mode);
-  //
-  int Lcp_decay_mode[6][3] = {{0}};
-  float Lc_BR[6] = {100.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-  Lcp_decay_mode[0][0] = -321; // K-
-  Lcp_decay_mode[0][1] = 2212; // p
-  Lcp_decay_mode[0][2] = 211;  // pi+
-  TVirtualMC::GetMC()->SetDecayMode(4122, Lc_BR, Lcp_decay_mode);
-  int Lcm_decay_mode[6][3] = {{0}};
-  Lcm_decay_mode[0][0] = 321;   // K+
-  Lcm_decay_mode[0][1] = -2212; // pbar
-  Lcm_decay_mode[0][2] = -211;  // pi-
-  TVirtualMC::GetMC()->SetDecayMode(-4122, Lc_BR, Lcm_decay_mode);
-}
-
-void NA6PMC::forceJpsiDecays()
-{
-  int Jpsi_decay_mode[6][3] = {{0}};
-  float Jpsi_BR[6] = {100.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-  Jpsi_decay_mode[0][0] = 13;  // mu-
-  Jpsi_decay_mode[0][1] = -13; // mu+
-  TVirtualMC::GetMC()->SetDecayMode(443, Jpsi_BR, Jpsi_decay_mode);
-
-}
-
 long NA6PMC::canGenerateMaxEvents() const
 {
   return mGenerator ? mGenerator->canGenerateMaxEvents() : 0;
@@ -187,6 +114,16 @@ void NA6PMC::GeneratePrimaries()
 {
   // Implement primary particle generation here
   mGenerator->generate();
+  if (mIsFluka && !mIonWarningDone) {
+    for (int i = 0; i < mStack->GetNprimary(); i++) {
+      const auto* p = mStack->GetParticle(i);
+      if (p->TestBit(NA6PMCStack::kToBeDone) && std::abs(p->GetPdgCode()) > 1000000000) {
+        LOGP(warn, "Primary ion pdg={} is to be transported by FLUKA: heavy-ion primaries via VMC are not validated with TFluka", p->GetPdgCode());
+        mIonWarningDone = true;
+        break;
+      }
+    }
+  }
   if (mVerbosity > 0) {
     LOGP(info, "{} primaries, {} tracks, generator: {}", mStack->GetNprimary(), mStack->GetNtrack(), mGenerator->getName());
     if (mVerbosity > 2) {
@@ -244,7 +181,7 @@ void NA6PMC::Stepping()
   if (!TVirtualMC::GetMC()->TrackCharge()) {
     return;
   }
-  int volCopy;
+  int volCopy = -1; // TFluka leaves it unset when outside the geometry; -1 is not a sensor
   TVirtualMC::GetMC()->CurrentVolID(volCopy);
   if (NA6PModule::isSensor(volCopy)) {
     NA6PDetector::instance().getModule(NA6PModule::volID2ModuleID(volCopy))->stepManager(volCopy);
@@ -381,6 +318,8 @@ void NA6PMC::setRandomSeed(Long64_t r)
 
 void NA6PMC::init()
 {
+  mIsFluka = na6p::mcengine::isFluka();
+  LOGP(info, "Transport engine: {}", TVirtualMC::GetMC()->GetName());
   if (mVerbosity < 2) {
     MiscUtils::silenceStdOut("for BuildPhysics()");
   }
