@@ -33,7 +33,7 @@ class NA6PTrack;
 class NA6PVertex;
 namespace na6p::gsf
 {
-constexpr int MaxBranches = 4;
+constexpr int MaxBranches = 8;
 
 struct GSFComponent {
   NA6PTrackParCov state;
