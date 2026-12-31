@@ -39,11 +39,8 @@ bool NA6PMatching::initMatching()
     LOGP(fatal, "mtMaxMatchesPerTrack must be positive, {} was provided", mRecoParam->mtMaxMatchesPerTrack);
   }
   if (mRecoParam->mtUseGSF) {
-    const int maxComponents = mRecoParam->mtGSFMaxComponents;
-    if (maxComponents < 2 || maxComponents > na6p::gsf::MaxBranches ||
-        !(mRecoParam->mtGSFMinWeight >= 0.f && mRecoParam->mtGSFMinWeight < 1.f / maxComponents) ||
-        !(mRecoParam->mtGSFNSigma > 0.f && std::isfinite(mRecoParam->mtGSFNSigma))) {
-      LOGP(fatal, "Invalid GSF settings. Use 2 to {} branches, 0 <= weight < 1/N and a positive finite boundary window", na6p::gsf::MaxBranches);
+    if (!NA6PFastTrackFitter::isValidGSFConfig(*mRecoParam)) {
+      LOGP(fatal, "Invalid GSF settings. Use 2 to {} branches, 0 <= weight < 1/N and a positive finite boundary window", NA6PFastTrackFitter::MaxBranches);
     }
     if (mRecoParam->mtUseLinRefInw) {
       LOGP(fatal, "The GSF refit requires mtUseLinRefInw=false");
@@ -149,11 +146,25 @@ void NA6PMatching::addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr
   }
 }
 
+bool NA6PMatching::passesPreliminaryCuts(const NA6PTrackParCov& ms, const NA6PTrackParCov& vt, float& chi2, std::array<float, 5>& nsig2) const
+{
+  chi2 = 0.f;
+  for (int i = 0; i < mNDOF; ++i) {
+    const auto diff = ms.getParam(i) - vt.getParam(i);
+    nsig2[i] = diff * diff / (ms.getCovMatElem(i, i) + vt.getCovMatElem(i, i) + mRecoParam->mtPrelDiffMargin2[i]);
+    if (nsig2[i] > mRecoParam->mtNSigma2Crude[i]) {
+      return false;
+    }
+    chi2 += nsig2[i];
+  }
+  return chi2 <= mRecoParam->mtMaxChi2Crude;
+}
+
 void NA6PMatching::buildMatchingCandidates(int iMS)
 {
   // Propagate each MS hypothesis once, before applying any VT compatibility cut.
   const auto& input = (*hMuonSpecTrackPtr)[mSelIDMS[iMS]];
-  na6p::gsf::GSFMixture paths;
+  NA6PFastTrackFitter::GSFMixture paths;
   if (mRecoParam->mtUseGSF) {
     if (!input.getOuterParam().isValid()) {
       return;
@@ -163,14 +174,14 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
       return;
     }
   } else {
-    paths.data[0].state = input;
+    paths[0].state = input;
     paths.size = 1;
   }
   // Search the envelope once. A VT track compatible with several components
   // must still consume just one slot in the per-MS candidate list.
-  float low[na6p::gsf::MaxBranches], high[na6p::gsf::MaxBranches];
+  float low[NA6PFastTrackFitter::MaxBranches], high[NA6PFastTrackFitter::MaxBranches];
   for (int k = 0; k < paths.size; ++k) {
-    const auto& ms = paths.data[k].state;
+    const auto& ms = paths[k].state;
     const float err = std::sqrt(ms.getSigmaQ2Pxz2() + mRecoParam->mtPrelDiffMargin2[4]) * mRecoParam->mtPrelCurveNSigma;
     low[k] = ms.getQ2Pxz() - err;
     high[k] = ms.getQ2Pxz() + err;
@@ -192,18 +203,7 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
       if (vtTrackOut.getQ2Pxz() < low[branch] || vtTrackOut.getQ2Pxz() >= high[branch]) {
         continue;
       }
-      const auto& ms = paths.data[branch].state;
-      chi2Crude = 0.f;
-      for (int i = 0; i < mNDOF; ++i) {
-        const auto dif = ms.getParam(i) - vtTrackOut.getParam(i);
-        nsig2[i] = dif * dif / (ms.getCovMatElem(i, i) + vtTrackOut.getCovMatElem(i, i) + mRecoParam->mtPrelDiffMargin2[i]);
-        if (nsig2[i] > mRecoParam->mtNSigma2Crude[i]) {
-          chi2Crude = mRecoParam->mtMaxChi2Crude + 1.f;
-          break;
-        }
-        chi2Crude += nsig2[i];
-      }
-      if (chi2Crude <= mRecoParam->mtMaxChi2Crude) {
+      if (passesPreliminaryCuts(paths[branch].state, vtTrackOut, chi2Crude, nsig2)) {
         break;
       }
     }
@@ -231,7 +231,7 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
       }
     }
 #ifdef _CHI2_TUNING_MODE_
-    const auto& msTrack = paths.data[branch].state;
+    const auto& msTrack = paths[branch].state;
     std::vector<float> nsigcrude2(5);
     NA6PMCComposedLabel lblMS = (*hMuonSpecTrkMCLabelsPtr)[mSelIDMS[iMS]];
     for (int i = 0; i < 5; i++) {

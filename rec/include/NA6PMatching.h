@@ -68,6 +68,7 @@ class NA6PMatching : public NA6PReconstruction
   void runMCMatching();
   void runDataMatching();
   void prefilterTracks();
+  bool passesPreliminaryCuts(const NA6PTrackParCov& ms, const NA6PTrackParCov& vt, float& chi2, std::array<float, 5>& nsig2) const;
   void buildMatchingCandidates(int msID);
 
   std::unordered_map<NA6PMCComposedLabel, int> buildMCMatchingIndex();

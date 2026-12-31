@@ -31,29 +31,7 @@
 
 class NA6PTrack;
 class NA6PVertex;
-namespace na6p::gsf
-{
-constexpr int MaxBranches = 8;
-
-struct GSFComponent {
-  NA6PTrackParCov state;
-  double weight = 1.;
-};
-
-struct GSFMixture {
-  std::array<GSFComponent, MaxBranches> data;
-  int size = 0;
-};
-
-// Condition on the tangent plane of the cylinder at the projected position.
-// The two conditional moments are expressed at the original state Z.
-bool splitRadial(const GSFComponent& parent, double dz, double radius, double window, double minWeight,
-                 GSFComponent& inside, GSFComponent& outside);
-// Probe the transverse uncertainty at z + dz. The children remain at the parent plane.
-bool splitMaterial(const GSFComponent& parent, double dz, double window, double minWeight,
-                   GSFComponent& first, GSFComponent& second);
-GSFComponent merge(const GSFComponent& a, const GSFComponent& b);
-} // namespace na6p::gsf
+struct NA6PRecoParam;
 
 class NA6PFastTrackFitter
 {
@@ -61,6 +39,25 @@ class NA6PFastTrackFitter
  public:
   enum { kEdgeClusters = 0,
          kInMidOutAsSeed = 1 };
+
+  static constexpr int MaxBranches = 8;
+
+  struct GSFComponent {
+    NA6PTrackParCov state;
+    double weight = 1.;
+  };
+
+  struct GSFMixture {
+    std::array<GSFComponent, MaxBranches> data;
+    int size = 0;
+
+    auto begin() { return data.begin(); }
+    auto end() { return begin() + size; }
+    auto begin() const { return data.begin(); }
+    auto end() const { return begin() + size; }
+    GSFComponent& operator[](int i) { return data[i]; }
+    const GSFComponent& operator[](int i) const { return data[i]; }
+  };
 
   NA6PFastTrackFitter();
   ~NA6PFastTrackFitter(){};
@@ -128,9 +125,10 @@ class NA6PFastTrackFitter
   float fitSeedInward(NA6PTrackParCov& seed, bool resetCovMat = true, bool useLinRef = false) { return fitSeed(seed, resetCovMat, -1, useLinRef); }
   float fitSeedOutward(NA6PTrackParCov& seed, bool resetCovMat = true, bool useLinRef = false) { return fitSeed(seed, resetCovMat, 1, useLinRef); }
 
+  static bool isValidGSFConfig(const NA6PRecoParam& cfg);
   // Transport in either direction, sampling material boundaries between the two Z planes.
-  na6p::gsf::GSFMixture propagateGSF(const NA6PTrackParCov& seed, float targetZ) const;
-  static float getPredictedChi2GSF(const na6p::gsf::GSFMixture& mixture, const NA6PTrackParCov& track);
+  GSFMixture propagateGSF(const NA6PTrackParCov& seed, float targetZ) const;
+  static float getPredictedChi2GSF(const GSFMixture& mixture, const NA6PTrackParCov& track);
   // Reset at the outermost cluster and branch during transport across the absorber.
   float fitSeedInwardGSF(NA6PTrackParCov& seed, int firstLayerAfterAbsorber);
   void addClustersToTrack(NA6PTrack& track);
@@ -174,7 +172,14 @@ class NA6PFastTrackFitter
   int mNClusters = 0;
   NA6PMCTruthContainer* mCluMCLabels = nullptr;
 
- protected:
+ private:
+  using GSFBuffer = std::array<GSFComponent, 2 * MaxBranches>;
+  // Probe at z + dz and keep both children at the parent plane.
+  static bool splitMaterial(const GSFComponent& parent, double dz, double window, double minWeight,
+                            GSFComponent& first, GSFComponent& second);
+  static GSFComponent merge(const GSFComponent* const* components, int count);
+  static void reduce(GSFBuffer& paths, int& n, int limit);
+
   ClassDefNV(NA6PFastTrackFitter, 1);
 };
 

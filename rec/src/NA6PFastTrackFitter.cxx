@@ -347,13 +347,12 @@ std::string NA6PFastTrackFitter::clusterLabelsAsString(const NA6PBaseCluster& cl
   return allLabels;
 }
 
-namespace na6p::gsf
-{
 namespace
 {
 using State = NA6PTrackParCov;
+using GSFComponent = NA6PFastTrackFitter::GSFComponent;
 
-bool physical(const State& t)
+bool hasPhysicalMomentum(const State& t)
 {
   return std::abs(t.getTx()) < 1.f && std::isfinite(t.getTy()) &&
          std::isfinite(t.getQ2Pxz()) && t.getQ2Pxz() != 0.f;
@@ -378,44 +377,12 @@ double projectedSigma(const State& t, double dz, double nx, double ny, double* v
   return std::sqrt(std::max(0., variance));
 }
 
-using Buffer = std::array<GSFComponent, 2 * MaxBranches>;
-
-// Merge the pair with the smallest weighted separation in diagonal units.
-// Only the choice of pair uses the diagonal approximation.
-void reduce(Buffer& paths, int& n, int limit)
+bool propagateComponent(GSFComponent& p, float z, const Propagator::PropOpt& opt)
 {
-  while (n > limit) {
-    int a = 0, b = 1;
-    double best = std::numeric_limits<double>::infinity();
-    for (int i = 0; i < n; ++i) {
-      for (int j = i + 1; j < n; ++j) {
-        const auto& u = paths[i];
-        const auto& v = paths[j];
-        double d2 = 0.;
-        for (int k = 0; k < 5; ++k) {
-          const double d = double(u.state.getParam(k)) - v.state.getParam(k);
-          const double variance = u.state.getCovMatElem(k, k) + v.state.getCovMatElem(k, k);
-          d2 += d * d / std::max(variance, 1.e-20);
-        }
-        d2 *= u.weight * v.weight / (u.weight + v.weight);
-        if (d2 < best) {
-          best = d2;
-          a = i;
-          b = j;
-        }
-      }
-    }
-    paths[a] = merge(paths[a], paths[b]);
-    paths[b] = paths[--n];
-  }
+  return Propagator::Instance()->propagateToZ(p.state, z, opt) && hasPhysicalMomentum(p.state);
 }
 
-bool advance(GSFComponent& p, float z, const Propagator::PropOpt& opt)
-{
-  return Propagator::Instance()->propagateToZ(p.state, z, opt) && physical(p.state);
-}
-
-bool valid(State& state)
+bool isValidGSFState(State& state)
 {
   for (auto v : state.getParam()) {
     if (!std::isfinite(v)) {
@@ -459,7 +426,7 @@ bool splitPlane(const GSFComponent& parent, double dz, double nx, double ny, dou
         child.state.setCovMatElem(i, j, t.getCovMatElem(i, j) - reduction * v[i] * v[j]);
       }
     }
-    return physical(child.state) && child.state.getQ2Pxz() * t.getQ2Pxz() > 0.f &&
+    return hasPhysicalMomentum(child.state) && child.state.getQ2Pxz() * t.getQ2Pxz() > 0.f &&
            child.state.hasPositiveCovariance();
   };
   return condition(inside, pin, -density / pin) && condition(outside, pout, density / pout);
@@ -507,21 +474,42 @@ bool differentMaterial(const TGeoMaterial* a, const TGeoMaterial* b)
 }
 } // namespace
 
-bool splitRadial(const GSFComponent& parent, double dz, double radius, double window, double minWeight,
-                 GSFComponent& inside, GSFComponent& outside)
+// Merge the pair with the smallest weighted separation in diagonal units.
+// Only the choice of pair uses the diagonal approximation.
+void NA6PFastTrackFitter::reduce(GSFBuffer& paths, int& n, int limit)
 {
-  const auto& t = parent.state;
-  const double x = t.getX() + dz * t.getTx() / t.getCosPsi();
-  const double y = t.getY() + dz * t.getTy() / t.getCosPsi();
-  const double r = std::hypot(x, y);
-  return r > 1.e-8 && splitPlane(parent, dz, x / r, y / r, r - radius, window, minWeight, inside, outside);
+  while (n > limit) {
+    int a = 0, b = 1;
+    double best = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < n; ++i) {
+      for (int j = i + 1; j < n; ++j) {
+        const auto& u = paths[i];
+        const auto& v = paths[j];
+        double d2 = 0.;
+        for (int k = 0; k < 5; ++k) {
+          const double d = double(u.state.getParam(k)) - v.state.getParam(k);
+          const double variance = u.state.getCovMatElem(k, k) + v.state.getCovMatElem(k, k);
+          d2 += d * d / std::max(variance, 1.e-20);
+        }
+        d2 *= u.weight * v.weight / (u.weight + v.weight);
+        if (d2 < best) {
+          best = d2;
+          a = i;
+          b = j;
+        }
+      }
+    }
+    const GSFComponent* pair[] = {&paths[a], &paths[b]};
+    paths[a] = merge(pair, 2);
+    paths[b] = paths[--n];
+  }
 }
 
-bool splitMaterial(const GSFComponent& parent, double dz, double window, double minWeight,
-                   GSFComponent& first, GSFComponent& second)
+bool NA6PFastTrackFitter::splitMaterial(const GSFComponent& parent, double dz, double window, double minWeight,
+                                        GSFComponent& first, GSFComponent& second)
 {
   const auto& t = parent.state;
-  if (!gGeoManager || !gGeoManager->IsClosed() || !physical(t) || parent.weight < 2. * minWeight) {
+  if (!gGeoManager || !gGeoManager->IsClosed() || !hasPhysicalMomentum(t) || parent.weight < 2. * minWeight) {
     return false;
   }
   const double z = t.getZ() + dz;
@@ -591,40 +579,64 @@ bool splitMaterial(const GSFComponent& parent, double dz, double window, double 
   return closest < 2. * reach && splitPlane(parent, dz, normalX, normalY, distance, window, minWeight, first, second);
 }
 
-GSFComponent merge(const GSFComponent& a, const GSFComponent& b)
+// Match the first two moments, including the spread between branch means.
+// Accumulate in double and round only when writing the final track state.
+NA6PFastTrackFitter::GSFComponent NA6PFastTrackFitter::merge(const GSFComponent* const* components, int count)
 {
-  GSFComponent result = a;
-  result.weight += b.weight;
-  const double w = b.weight / result.weight;
-  double diff[5];
+  GSFComponent result = *components[0];
+  if (count == 1) {
+    return result;
+  }
+  double mean[5]{};
+  double total = 0.;
+  for (int k = 0; k < count; ++k) {
+    const auto& c = *components[k];
+    total += c.weight;
+    for (int i = 0; i < 5; ++i) {
+      mean[i] += c.weight * c.state.getParam(i);
+    }
+  }
+  result.weight = total;
+  const double invWeight = 1. / total;
   for (int i = 0; i < 5; ++i) {
-    diff[i] = double(b.state.getParam(i)) - a.state.getParam(i);
-    result.state.setParam(i, a.state.getParam(i) + w * diff[i]);
+    mean[i] *= invWeight;
+    result.state.setParam(i, mean[i]);
     for (int j = 0; j <= i; ++j) {
-      result.state.setCovMatElem(i, j, (1. - w) * a.state.getCovMatElem(i, j) + w * b.state.getCovMatElem(i, j) + w * (1. - w) * diff[i] * diff[j]);
+      double value = 0.;
+      for (int k = 0; k < count; ++k) {
+        const auto& c = *components[k];
+        const double di = c.state.getParam(i) - mean[i];
+        const double dj = c.state.getParam(j) - mean[j];
+        value += c.weight * (c.state.getCovMatElem(i, j) + di * dj);
+      }
+      result.state.setCovMatElem(i, j, value * invWeight);
     }
   }
   return result;
 }
 
-} // namespace na6p::gsf
-
-na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& start, float target) const
+bool NA6PFastTrackFitter::isValidGSFConfig(const NA6PRecoParam& cfg)
 {
-  using namespace na6p::gsf;
+  // At least one normalized component must survive pruning.
+  return cfg.mtGSFMaxComponents >= 2 && cfg.mtGSFMaxComponents <= MaxBranches &&
+         cfg.mtGSFMinWeight >= 0.f && cfg.mtGSFMinWeight < 1.f / cfg.mtGSFMaxComponents &&
+         cfg.mtGSFNSigma > 0.f && std::isfinite(cfg.mtGSFNSigma);
+}
+
+NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& start, float target) const
+{
   auto opt = mPropOpt;
   const auto& cfg = NA6PRecoParam::Instance();
   const bool useMaterial = opt.matCorr != Propagator::MatCorrType::USEMatCorrNONE;
-  if (!start.isValid() || !physical(start) || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
+  if (!isValidGSFConfig(cfg) || !start.isValid() || !hasPhysicalMomentum(start) || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
       (useMaterial && target != start.getZ() && (!gGeoManager || !gGeoManager->IsClosed()))) {
     return {};
   }
   opt.linRef = nullptr;
   GSFMixture current;
-  current.data[0].state = start;
+  current[0].state = start;
   current.size = 1;
-  Buffer next;
-  const int limit = std::clamp(cfg.mtGSFMaxComponents, 2, MaxBranches);
+  GSFBuffer next;
   const int direction = target > start.getZ() ? 1 : -1;
   const double axis[3] = {0., 0., double(direction)};
   const float begin = direction * start.getZ(), end = direction * target;
@@ -636,7 +648,7 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
   const bool complete = interval.last > begin;
   float entry = complete ? interval.next : begin;
   const float stop = complete ? interval.last : end;
-  if (entry > begin && !advance(current.data[0], direction * entry, opt)) {
+  if (entry > begin && !propagateComponent(current[0], direction * entry, opt)) {
     return {};
   }
   constexpr int maxStepsPerProbe = 12;
@@ -652,15 +664,14 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
     }
     const double dz = .5 * direction * (exit - entry);
     int n = 0;
-    for (int j = 0; j < current.size; ++j) {
-      const auto& parent = current.data[j];
+    for (const auto& parent : current) {
       const int children = splitMaterial(parent, dz, cfg.mtGSFNSigma, cfg.mtGSFMinWeight, next[n], next[n + 1]) ? 2 : 1;
       if (children == 1) {
         next[n] = parent;
       }
       const int first = n;
       for (int k = first; k < first + children; ++k) {
-        if (advance(next[k], direction * exit, opt)) {
+        if (propagateComponent(next[k], direction * exit, opt)) {
           if (n != k) {
             next[n] = next[k];
           }
@@ -671,36 +682,34 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
     if (!n) {
       return {};
     }
-    reduce(next, n, limit);
+    reduce(next, n, cfg.mtGSFMaxComponents);
     entry = exit;
     current.size = n;
     for (int j = 0; j < n; ++j) {
-      current.data[j] = next[j];
+      current[j] = next[j];
     }
   }
   double total = 0.;
   int n = 0;
   for (int j = 0; j < current.size; ++j) {
-    auto& p = current.data[j];
-    if (advance(p, target, opt) && valid(p.state)) {
+    auto& p = current[j];
+    if (propagateComponent(p, target, opt) && isValidGSFState(p.state)) {
       total += p.weight;
       if (n != j) {
-        current.data[n] = p;
+        current[n] = p;
       }
       ++n;
     }
   }
   current.size = n;
-  for (int j = 0; j < n; ++j) {
-    current.data[j].weight /= total;
+  for (auto& component : current) {
+    component.weight /= total;
   }
   return current;
 }
 
 namespace
 {
-using State = NA6PTrackParCov;
-
 // Cholesky gives both the whitened residual and the log normalization.
 double logDensity(const State& ms, const State& vt, double& peak)
 {
@@ -737,15 +746,14 @@ double logAdd(double a, double b)
 }
 } // namespace
 
-float NA6PFastTrackFitter::getPredictedChi2GSF(const na6p::gsf::GSFMixture& mixture, const State& vt)
+float NA6PFastTrackFitter::getPredictedChi2GSF(const GSFMixture& mixture, const State& vt)
 {
   if (mixture.size == 1) {
-    return mixture.data[0].state.getPredictedChi2(vt);
+    return mixture[0].state.getPredictedChi2(vt);
   }
   double logSum = -std::numeric_limits<double>::infinity();
   double reference = logSum;
-  for (int i = 0; i < mixture.size; ++i) {
-    const auto& b = mixture.data[i];
+  for (const auto& b : mixture) {
     double peak = 0.;
     const double logPrior = std::log(b.weight);
     const double term = logPrior + logDensity(b.state, vt, peak);
@@ -760,15 +768,13 @@ float NA6PFastTrackFitter::getPredictedChi2GSF(const na6p::gsf::GSFMixture& mixt
 
 namespace
 {
-struct Component {
-  State state;
+struct RefitComponent : GSFComponent {
   double logWeight = 0.;
-  double weight = 1.;
   std::array<float, NA6PTrack::kMaxLr> chi2{};
 };
-using Mixture = std::array<Component, na6p::gsf::MaxBranches>;
+using RefitMixture = std::array<RefitComponent, NA6PFastTrackFitter::MaxBranches>;
 
-bool update(Component& c, const NA6PBaseCluster& hit, int index, float limit)
+bool updateComponent(RefitComponent& c, const NA6PBaseCluster& hit, int index, float limit)
 {
   auto& t = c.state;
   const double xx = double(t.getSigmaX2()) + hit.getSigXX();
@@ -777,7 +783,7 @@ bool update(Component& c, const NA6PBaseCluster& hit, int index, float limit)
   const double det = xx * yy - xy * xy;
   const float chi = t.getPredictedChi2(hit);
   if (!(xx > 0. && det > 0.) || !std::isfinite(det) || !std::isfinite(chi) || chi < 0.f ||
-      (limit > 0.f && chi > limit) || !t.update(hit) || !na6p::gsf::valid(t)) {
+      (limit > 0.f && chi > limit) || !t.update(hit) || !isValidGSFState(t)) {
     return false;
   }
   c.chi2[index] = chi;
@@ -785,7 +791,7 @@ bool update(Component& c, const NA6PBaseCluster& hit, int index, float limit)
   return true;
 }
 
-int normalize(Mixture& components, int n, double threshold)
+int normalizeAndPrune(RefitMixture& components, int n, double threshold)
 {
   double peak = components[0].logWeight;
   for (int i = 1; i < n; ++i) {
@@ -816,46 +822,13 @@ int normalize(Mixture& components, int n, double threshold)
   return kept;
 }
 
-State collapse(const Mixture& components, int n)
-{
-  State out = components[0].state;
-  if (n == 1) {
-    return out;
-  }
-  double mean[5]{};
-  for (int k = 0; k < n; ++k) {
-    const auto& c = components[k];
-    for (int i = 0; i < 5; ++i) {
-      mean[i] += c.weight * c.state.getParam(i);
-    }
-  }
-  for (int i = 0; i < 5; ++i) {
-    out.setParam(i, mean[i]);
-    for (int j = 0; j <= i; ++j) {
-      double value = 0.;
-      for (int k = 0; k < n; ++k) {
-        const auto& c = components[k];
-        const double di = c.state.getParam(i) - mean[i];
-        const double dj = c.state.getParam(j) - mean[j];
-        value += c.weight * (c.state.getCovMatElem(i, j) + di * dj);
-      }
-      out.setCovMatElem(i, j, value);
-    }
-  }
-  return out;
-}
 } // namespace
 
 float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbsorber)
 {
   const auto& cfg = NA6PRecoParam::Instance();
-  const int count = cfg.mtGSFMaxComponents;
-  const float minWeight = cfg.mtGSFMinWeight;
   mChi2Buffer.clear();
-  // Require at least two hits and two possible branches, within the fixed chi2 and component buffers.
-  // At least one normalized weight is >= 1/count, so it survives pruning.
-  if (mNClusters < 2 || mNClusters > NA6PTrack::kMaxLr || count < 2 || count > na6p::gsf::MaxBranches ||
-      !(minWeight >= 0.f && minWeight < 1.f / count)) {
+  if (mNClusters < 2 || mNClusters > NA6PTrack::kMaxLr || !isValidGSFConfig(cfg)) {
     return -1.f;
   }
   // With material corrections disabled, all paths use the same transport model. Run the inward KF.
@@ -863,7 +836,7 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
     return fitSeed(seed, true, -1, false);
   }
   // Fit the downstream hits with a single component until the absorber crossing.
-  Mixture components{};
+  RefitMixture components{};
   auto& initial = components[0];
   initial.state = seed;
   initial.state.setXYZ(getCluster(mMaxLayerWithCl)->getXYZ());
@@ -889,15 +862,15 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
       // Fill backwards so every branch inherits the original downstream chi2 history.
       for (int i = n - 1; i >= 0; --i) {
         components[i] = components[0];
-        components[i].state = paths.data[i].state;
-        components[i].logWeight = std::log(paths.data[i].weight);
+        components[i].state = paths[i].state;
+        components[i].logWeight = std::log(paths[i].weight);
       }
     }
     int survivors = 0;
     for (int i = 0; i < n; ++i) {
       auto& c = components[i];
       if (prop->propagateToZ(c.state, hit->getZ(), opt) &&
-          update(c, *hit, hits, mMaxChi2Cl)) {
+          updateComponent(c, *hit, hits, mMaxChi2Cl)) {
         if (survivors != i) {
           components[survivors] = c;
         }
@@ -908,7 +881,7 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
       return -1.f;
     }
     // Each hit updates the branch likelihoods. Prune small posterior weights and renormalize.
-    n = normalize(components, survivors, minWeight);
+    n = normalizeAndPrune(components, survivors, cfg.mtGSFMinWeight);
     if (!n) {
       return -1.f;
     }
@@ -916,8 +889,12 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
   }
 
   // Include the spread between branch means in the fitted covariance.
-  auto result = collapse(components, n);
-  if ((mPropagateToPrimVert && mIsPrimVertSet && !prop->propagateToZ(result, mPrimVertZ, opt)) || !na6p::gsf::valid(result)) {
+  const GSFComponent* fitted[MaxBranches];
+  for (int i = 0; i < n; ++i) {
+    fitted[i] = &components[i];
+  }
+  auto result = merge(fitted, n).state;
+  if ((mPropagateToPrimVert && mIsPrimVertSet && !prop->propagateToZ(result, mPrimVertZ, opt)) || !isValidGSFState(result)) {
     return -1.f;
   }
   seed = result;
