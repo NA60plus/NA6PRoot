@@ -26,46 +26,6 @@ NA6PFastTrackFitter::NA6PFastTrackFitter()
   if (TGeoGlobalMagField::Instance()->GetField() == nullptr) {
     Propagator::loadField();
   }
-  prepareGSFGeometry();
-}
-
-void NA6PFastTrackFitter::prepareGSFGeometry(float zMin, float zMax)
-{
-  if (zMin > zMax) {
-    std::swap(zMin, zMax);
-  }
-  mGSFPlanes.clear();
-  mGSFGeometry = nullptr;
-  if (!gGeoManager || !gGeoManager->IsClosed()) {
-    return;
-  }
-  // The transformed bounding boxes only set the sampling depths. TGeo determines
-  // the actual material on each side, including holes and nested volumes.
-  TGeoIterator it(gGeoManager->GetTopVolume());
-  while (auto* node = it()) {
-    auto* volume = node->GetVolume();
-    auto* box = dynamic_cast<TGeoBBox*>(volume->GetShape());
-    if (!box || volume->IsAssembly()) {
-      continue;
-    }
-    const auto* matrix = it.GetCurrentMatrix();
-    double centre[3];
-    matrix->LocalToMaster(box->GetOrigin(), centre);
-    const auto* rot = matrix->GetRotationMatrix();
-    const double halfZ = std::abs(rot[6]) * box->GetDX() + std::abs(rot[7]) * box->GetDY() + std::abs(rot[8]) * box->GetDZ();
-    const float front = centre[2] - halfZ, rear = centre[2] + halfZ;
-    if (front >= zMin && rear <= zMax && front < rear) {
-      mGSFPlanes.push_back(front);
-      mGSFPlanes.push_back(rear);
-    }
-  }
-  std::sort(mGSFPlanes.begin(), mGSFPlanes.end());
-  mGSFPlanes.erase(std::unique(mGSFPlanes.begin(), mGSFPlanes.end()), mGSFPlanes.end());
-  // With no complete layer (e.g. a segment inside a long volume), probe the
-  // requested range directly. Clipping only affects splitting, never transport.
-  mGSFMinZ = mGSFPlanes.empty() ? zMin : mGSFPlanes.front();
-  mGSFMaxZ = mGSFPlanes.empty() ? zMax : mGSFPlanes.back();
-  mGSFGeometry = gGeoManager;
 }
 
 void NA6PFastTrackFitter::printClusters() const
@@ -505,6 +465,42 @@ bool splitPlane(const GSFComponent& parent, double dz, double nx, double ny, dou
   return condition(inside, pin, -density / pin) && condition(outside, pout, density / pout);
 }
 
+// Work in signed Z, increasing along the requested transport direction.
+// Only the next face and the end of the last complete volume are needed.
+struct MaterialInterval {
+  float start, end, position;
+  float next, last;
+
+  void scan(const TGeoVolume& volume, const double* axis, double origin)
+  {
+    for (int i = 0; i < volume.GetNdaughters(); ++i) {
+      auto* node = volume.GetNode(i);
+      auto* child = node->GetVolume();
+      const auto* matrix = node->GetMatrix();
+      const auto* tr = matrix->GetTranslation();
+      const double offset = origin + axis[0] * tr[0] + axis[1] * tr[1] + axis[2] * tr[2];
+      double local[3];
+      matrix->MasterToLocalVect(axis, local);
+      if (auto* box = dynamic_cast<TGeoBBox*>(child->GetShape()); box && !child->IsAssembly()) {
+        const auto* c = box->GetOrigin();
+        const double centre = offset + local[0] * c[0] + local[1] * c[1] + local[2] * c[2];
+        const double half = std::abs(local[0]) * box->GetDX() + std::abs(local[1]) * box->GetDY() + std::abs(local[2]) * box->GetDZ();
+        const float lo = centre - half, hi = centre + half;
+        if (hi <= position || lo >= end) {
+          continue;
+        }
+        if (lo >= start && hi <= end && lo < hi) {
+          next = std::min(next, lo > position ? lo : hi);
+          last = std::max(last, hi);
+        }
+      }
+      if (child->GetNdaughters()) {
+        scan(*child, local, offset);
+      }
+    }
+  }
+};
+
 bool differentMaterial(const TGeoMaterial* a, const TGeoMaterial* b)
 {
   return a && b && a != b && (a->GetDensity() != b->GetDensity() || a->GetRadLen() != b->GetRadLen() || a->GetZ() != b->GetZ() || a->GetA() != b->GetA());
@@ -630,39 +626,31 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
   Buffer next;
   const int limit = std::clamp(cfg.mtGSFMaxComponents, 2, MaxBranches);
   const int direction = target > start.getZ() ? 1 : -1;
-  float entry = start.getZ();
-  // Keep the midpoint extrapolation local even inside a long volume. A fitter
-  // created before geometry loading can still probe at each propagation step.
-  const bool prepared = mGSFGeometry == gGeoManager;
-  constexpr int maxStepsPerProbe = 12;
-  const float maxSpan = prepared ? maxStepsPerProbe * opt.maxStep : opt.maxStep;
-  float end = target;
-  if (useMaterial && prepared) {
-    entry = direction > 0 ? std::max(entry, mGSFMinZ) : std::min(entry, mGSFMaxZ);
-    end = direction > 0 ? std::min(end, mGSFMaxZ) : std::max(end, mGSFMinZ);
-    if (direction * (end - entry) > 0.f && !advance(current.data[0], entry, opt)) {
-      return {};
-    }
+  const double axis[3] = {0., 0., double(direction)};
+  const float begin = direction * start.getZ(), end = direction * target;
+  MaterialInterval interval{begin, end, std::nextafter(begin, -INFINITY), end, begin};
+  if (useMaterial && begin < end) {
+    interval.scan(*gGeoManager->GetTopVolume(), axis, 0.);
   }
-  while (useMaterial && direction * (end - entry) > 0.f) {
-    float exit = std::abs(end - entry) <= maxSpan ? end : entry + direction * maxSpan;
-    if (prepared) {
-      if (direction > 0) {
-        auto it = std::upper_bound(mGSFPlanes.begin(), mGSFPlanes.end(), entry);
-        if (it != mGSFPlanes.end()) {
-          exit = std::min(exit, *it);
-        }
-      } else {
-        auto it = std::lower_bound(mGSFPlanes.begin(), mGSFPlanes.end(), entry);
-        if (it != mGSFPlanes.begin()) {
-          exit = std::max(exit, *--it);
-        }
-      }
+  // Inside a partial volume, probe the requested range directly.
+  const bool complete = interval.last > begin;
+  float entry = complete ? interval.next : begin;
+  const float stop = complete ? interval.last : end;
+  if (entry > begin && !advance(current.data[0], direction * entry, opt)) {
+    return {};
+  }
+  constexpr int maxStepsPerProbe = 12;
+  while (useMaterial && entry < stop) {
+    interval.position = entry;
+    interval.next = std::min(stop, entry + maxStepsPerProbe * opt.maxStep);
+    if (complete) {
+      interval.scan(*gGeoManager->GetTopVolume(), axis, 0.);
     }
-    if (exit == entry) {
+    const float exit = interval.next;
+    if (exit <= entry) {
       return {};
     }
-    const double dz = .5 * (exit - entry);
+    const double dz = .5 * direction * (exit - entry);
     int n = 0;
     for (int j = 0; j < current.size; ++j) {
       const auto& parent = current.data[j];
@@ -672,7 +660,7 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
       }
       const int first = n;
       for (int k = first; k < first + children; ++k) {
-        if (advance(next[k], exit, opt)) {
+        if (advance(next[k], direction * exit, opt)) {
           if (n != k) {
             next[n] = next[k];
           }
@@ -890,11 +878,13 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
     if (!hit) {
       continue;
     }
-    // At the first upstream hit, propagateGSF brings each material hypothesis to the hit plane.
+    // Stop creating branches at the matching plane, then transport each to the hit.
     const bool crossing = afterAbsorber && layer < firstLayerAfterAbsorber;
     if (crossing) {
       afterAbsorber = false;
-      auto paths = propagateGSF(components[0].state, hit->getZ());
+      const auto& start = components[0].state;
+      const float stop = cfg.mtZMatching > hit->getZ() && cfg.mtZMatching < start.getZ() ? cfg.mtZMatching : hit->getZ();
+      auto paths = propagateGSF(start, stop);
       n = paths.size;
       // Fill backwards so every branch inherits the original downstream chi2 history.
       for (int i = n - 1; i >= 0; --i) {
@@ -906,7 +896,7 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
     int survivors = 0;
     for (int i = 0; i < n; ++i) {
       auto& c = components[i];
-      if ((crossing || prop->propagateToZ(c.state, hit->getZ(), opt)) &&
+      if (prop->propagateToZ(c.state, hit->getZ(), opt) &&
           update(c, *hit, hits, mMaxChi2Cl)) {
         if (survivors != i) {
           components[survivors] = c;

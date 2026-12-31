@@ -50,9 +50,6 @@ bool NA6PMatching::initMatching()
     }
   }
   mTrackFitter = std::make_unique<NA6PFastTrackFitter>();
-  if (mRecoParam->mtUseGSF) {
-    mTrackFitter->prepareGSFGeometry(mRecoParam->mtZMatching, NA6PLayoutParam::Instance().posMSPlaneZ[0]);
-  }
   mTrackFitter->enableMaterialCorrections();
   mTrackFitter->setPropagateToPrimaryVertex(false);
   mTrackFitter->setMaxPropagationStep(mRecoParam->maxPropagationStep);
