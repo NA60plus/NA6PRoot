@@ -39,10 +39,10 @@ bool NA6PMatching::initMatching()
     LOGP(fatal, "mtMaxMatchesPerTrack must be positive, {} was provided", mRecoParam->mtMaxMatchesPerTrack);
   }
   if (mRecoParam->mtUseGSF) {
-    const int maxComponents = mRecoParam->mtGSFPlugMaxComponents;
+    const int maxComponents = mRecoParam->mtGSFMaxComponents;
     if (maxComponents < 2 || maxComponents > na6p::gsf::MaxBranches ||
-        !(mRecoParam->mtGSFPlugMinWeight >= 0.f && mRecoParam->mtGSFPlugMinWeight < 1.f / maxComponents) ||
-        !(mRecoParam->mtGSFPlugNSigma > 0.f && std::isfinite(mRecoParam->mtGSFPlugNSigma))) {
+        !(mRecoParam->mtGSFMinWeight >= 0.f && mRecoParam->mtGSFMinWeight < 1.f / maxComponents) ||
+        !(mRecoParam->mtGSFNSigma > 0.f && std::isfinite(mRecoParam->mtGSFNSigma))) {
       LOGP(fatal, "Invalid GSF settings. Use 2 to {} branches, 0 <= weight < 1/N and a positive finite boundary window", na6p::gsf::MaxBranches);
     }
     if (mRecoParam->mtUseLinRefInw) {
@@ -50,6 +50,9 @@ bool NA6PMatching::initMatching()
     }
   }
   mTrackFitter = std::make_unique<NA6PFastTrackFitter>();
+  if (mRecoParam->mtUseGSF) {
+    mTrackFitter->prepareGSFGeometry(mRecoParam->mtZMatching, NA6PLayoutParam::Instance().posMSPlaneZ[0]);
+  }
   mTrackFitter->enableMaterialCorrections();
   mTrackFitter->setPropagateToPrimaryVertex(false);
   mTrackFitter->setMaxPropagationStep(mRecoParam->maxPropagationStep);

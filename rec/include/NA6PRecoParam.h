@@ -88,9 +88,9 @@ struct NA6PRecoParam : public na6p::conf::ConfigurableParamHelper<NA6PRecoParam>
   // Matching parameters
   bool mtDoOutwardInwardFit = false;
   bool mtUseGSF = false;
-  int mtGSFPlugMaxComponents = 8;
-  float mtGSFPlugNSigma = 3.f;
-  float mtGSFPlugMinWeight = 0.02f;
+  int mtGSFMaxComponents = 8;
+  float mtGSFNSigma = 3.f;
+  float mtGSFMinWeight = 0.02f;
   bool mtPropagateMatchedTracksToPV = true;
   float mtZMatching = 40;
   int mtMinVTHits = 5;

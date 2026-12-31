@@ -18,8 +18,10 @@
 // #define _LOG_MC_TRUTH_MODE_
 
 #include <array>
+#include <limits>
 #include <string>
 #include <utility>
+#include <vector>
 #include <Rtypes.h>
 #include "NA6PBaseCluster.h"
 #include "NA6PTrack.h"
@@ -49,6 +51,9 @@ struct GSFMixture {
 // The two conditional moments are expressed at the original state Z.
 bool splitRadial(const GSFComponent& parent, double dz, double radius, double window, double minWeight,
                  GSFComponent& inside, GSFComponent& outside);
+// Probe the transverse uncertainty at z + dz. The children remain at the parent plane.
+bool splitMaterial(const GSFComponent& parent, double dz, double window, double minWeight,
+                   GSFComponent& first, GSFComponent& second);
 GSFComponent merge(const GSFComponent& a, const GSFComponent& b);
 } // namespace na6p::gsf
 
@@ -119,12 +124,23 @@ class NA6PFastTrackFitter
     unsetSeed();
   }
 
-  bool loadGeometry(const std::string& filename = "geometry.root", const std::string geoname = "NA6P") { return Propagator::loadGeometry(filename, geoname); }
+  bool loadGeometry(const std::string& filename = "geometry.root", const std::string geoname = "NA6P")
+  {
+    if (!Propagator::loadGeometry(filename, geoname)) {
+      return false;
+    }
+    prepareGSFGeometry();
+    return true;
+  }
 
   float fitSeed(NA6PTrackParCov& seed, bool resetCovMat = true, int dir = -1, bool useLinRef = false);
   float fitSeedInward(NA6PTrackParCov& seed, bool resetCovMat = true, bool useLinRef = false) { return fitSeed(seed, resetCovMat, -1, useLinRef); }
   float fitSeedOutward(NA6PTrackParCov& seed, bool resetCovMat = true, bool useLinRef = false) { return fitSeed(seed, resetCovMat, 1, useLinRef); }
 
+  // Refresh after replacing or modifying a geometry loaded outside this fitter.
+  // An optional range selects complete layers for branching between detectors.
+  void prepareGSFGeometry(float zMin = std::numeric_limits<float>::lowest(), float zMax = std::numeric_limits<float>::max());
+  // Transport in either direction, sampling material boundaries between the two Z planes.
   na6p::gsf::GSFMixture propagateGSF(const NA6PTrackParCov& seed, float targetZ) const;
   static float getPredictedChi2GSF(const na6p::gsf::GSFMixture& mixture, const NA6PTrackParCov& track);
   // Reset at the outermost cluster and branch during transport across the absorber.
@@ -159,6 +175,9 @@ class NA6PFastTrackFitter
   bool mIsPrimVertSet = false;       // flag for presence of prim vert z
   float mPrimVertZ = 0.0;            // primary vertex z
 
+  const TGeoManager* mGSFGeometry = nullptr; //! Geometry used for the sampling planes
+  float mGSFMinZ = 0.f, mGSFMaxZ = 0.f;      //! Range for creating new branches
+  std::vector<float> mGSFPlanes;             //! Sorted volume extents in global Z, in cm
   Propagator::PropOpt mPropOpt{}; // propagator options
 
   PID mPID{};                                    // PID to impose

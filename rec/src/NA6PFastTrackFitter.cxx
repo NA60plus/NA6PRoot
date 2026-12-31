@@ -3,13 +3,15 @@
 #include <fmt/format.h>
 #include <fairlogger/Logger.h>
 #include <TGeoManager.h>
+#include <TGeoBBox.h>
+#include <TGeoVolume.h>
+#include <TGeoMaterial.h>
 #include <TFile.h>
 #include <TSystem.h>
 #include "NA6PVertex.h"
 #include "MagneticField.h"
 #include "NA6PPhysConst.h"
 #include "NA6PFastTrackFitter.h"
-#include "NA6PLayoutParam.h"
 #include "NA6PRecoParam.h"
 #include <algorithm>
 #include <cmath>
@@ -24,6 +26,46 @@ NA6PFastTrackFitter::NA6PFastTrackFitter()
   if (TGeoGlobalMagField::Instance()->GetField() == nullptr) {
     Propagator::loadField();
   }
+  prepareGSFGeometry();
+}
+
+void NA6PFastTrackFitter::prepareGSFGeometry(float zMin, float zMax)
+{
+  if (zMin > zMax) {
+    std::swap(zMin, zMax);
+  }
+  mGSFPlanes.clear();
+  mGSFGeometry = nullptr;
+  if (!gGeoManager || !gGeoManager->IsClosed()) {
+    return;
+  }
+  // The transformed bounding boxes only set the sampling depths. TGeo determines
+  // the actual material on each side, including holes and nested volumes.
+  TGeoIterator it(gGeoManager->GetTopVolume());
+  while (auto* node = it()) {
+    auto* volume = node->GetVolume();
+    auto* box = dynamic_cast<TGeoBBox*>(volume->GetShape());
+    if (!box || volume->IsAssembly()) {
+      continue;
+    }
+    const auto* matrix = it.GetCurrentMatrix();
+    double centre[3];
+    matrix->LocalToMaster(box->GetOrigin(), centre);
+    const auto* rot = matrix->GetRotationMatrix();
+    const double halfZ = std::abs(rot[6]) * box->GetDX() + std::abs(rot[7]) * box->GetDY() + std::abs(rot[8]) * box->GetDZ();
+    const float front = centre[2] - halfZ, rear = centre[2] + halfZ;
+    if (front >= zMin && rear <= zMax && front < rear) {
+      mGSFPlanes.push_back(front);
+      mGSFPlanes.push_back(rear);
+    }
+  }
+  std::sort(mGSFPlanes.begin(), mGSFPlanes.end());
+  mGSFPlanes.erase(std::unique(mGSFPlanes.begin(), mGSFPlanes.end()), mGSFPlanes.end());
+  // With no complete layer (e.g. a segment inside a long volume), probe the
+  // requested range directly. Clipping only affects splitting, never transport.
+  mGSFMinZ = mGSFPlanes.empty() ? zMin : mGSFPlanes.front();
+  mGSFMaxZ = mGSFPlanes.empty() ? zMax : mGSFPlanes.back();
+  mGSFGeometry = gGeoManager;
 }
 
 void NA6PFastTrackFitter::printClusters() const
@@ -357,18 +399,12 @@ bool physical(const State& t)
          std::isfinite(t.getQ2Pxz()) && t.getQ2Pxz() != 0.f;
 }
 
-// Gradient of radius after a short straight extrapolation to a slice centre.
-// The actual propagation through the slice uses the full field and TGeo.
-double radialProjection(const State& t, double dz, double& r, double* v)
+// Project the full covariance onto a transverse unit normal after a short
+// straight extrapolation. Transport of the children uses the field and TGeo.
+double projectedSigma(const State& t, double dz, double nx, double ny, double* v)
 {
-  const double inv = 1. / t.getCosPsi(), tx = t.getTx(), ty = t.getTy();
-  const double x = t.getX() + dz * tx * inv;
-  const double y = t.getY() + dz * ty * inv;
-  r = std::hypot(x, y);
-  if (!(r > 1.e-8)) {
-    return 0.;
-  }
-  const double h[4] = {x / r, y / r, dz * (x + y * tx * ty) * inv * inv * inv / r, dz * y * inv / r};
+  const double inv = 1. / t.getCosPsi();
+  const double h[4] = {nx, ny, dz * (nx + ny * t.getTx() * t.getTy()) * inv * inv * inv, dz * ny * inv};
   double variance = 0.;
   for (int i = 0; i < 5; ++i) {
     v[i] = 0.;
@@ -433,18 +469,17 @@ bool valid(State& state)
   }
   return std::abs(state.getTx()) < 1.f && state.getQ2Pxz() != 0.f && state.hasPositiveCovariance();
 }
-} // namespace
-
-bool splitRadial(const GSFComponent& parent, double dz, double radius, double window, double minWeight,
-                 GSFComponent& inside, GSFComponent& outside)
+// Condition a Gaussian on the two half-spaces of a local tangent plane.
+bool splitPlane(const GSFComponent& parent, double dz, double nx, double ny, double distance, double window, double minWeight,
+                GSFComponent& inside, GSFComponent& outside)
 {
   const auto& t = parent.state;
-  double r, v[5];
-  const double sigma = radialProjection(t, dz, r, v);
-  if (!(sigma > 0.) || std::abs(r - radius) > window * sigma) {
+  double v[5];
+  const double sigma = projectedSigma(t, dz, nx, ny, v);
+  if (!(sigma > 0.) || std::abs(distance) > window * sigma) {
     return false;
   }
-  const double d = (r - radius) / sigma;
+  const double d = distance / sigma;
   const double pin = .5 * std::erfc(d / std::sqrt(2.));
   const double pout = .5 * std::erfc(-d / std::sqrt(2.));
   if (parent.weight * std::min(pin, pout) < std::max(minWeight, 1.e-12)) {
@@ -470,6 +505,96 @@ bool splitRadial(const GSFComponent& parent, double dz, double radius, double wi
   return condition(inside, pin, -density / pin) && condition(outside, pout, density / pout);
 }
 
+bool differentMaterial(const TGeoMaterial* a, const TGeoMaterial* b)
+{
+  return a && b && a != b && (a->GetDensity() != b->GetDensity() || a->GetRadLen() != b->GetRadLen() || a->GetZ() != b->GetZ() || a->GetA() != b->GetA());
+}
+} // namespace
+
+bool splitRadial(const GSFComponent& parent, double dz, double radius, double window, double minWeight,
+                 GSFComponent& inside, GSFComponent& outside)
+{
+  const auto& t = parent.state;
+  const double x = t.getX() + dz * t.getTx() / t.getCosPsi();
+  const double y = t.getY() + dz * t.getTy() / t.getCosPsi();
+  const double r = std::hypot(x, y);
+  return r > 1.e-8 && splitPlane(parent, dz, x / r, y / r, r - radius, window, minWeight, inside, outside);
+}
+
+bool splitMaterial(const GSFComponent& parent, double dz, double window, double minWeight,
+                   GSFComponent& first, GSFComponent& second)
+{
+  const auto& t = parent.state;
+  if (!gGeoManager || !gGeoManager->IsClosed() || !physical(t) || parent.weight < 2. * minWeight) {
+    return false;
+  }
+  const double z = t.getZ() + dz;
+  const double x = t.getX() + dz * t.getTx() / t.getCosPsi();
+  const double y = t.getY() + dz * t.getTy() / t.getCosPsi();
+  // The square root of the transverse covariance trace bounds every projected sigma.
+  double v[5];
+  const double reach = window * std::hypot(projectedSigma(t, dz, 1., 0., v), projectedSigma(t, dz, 0., 1., v));
+  auto* nav = gGeoManager->GetCurrentNavigator();
+  if (!nav || !(reach > 0.) || !std::isfinite(reach) || !nav->FindNode(x, y, z)) {
+    return false;
+  }
+  const double safety = nav->Safety();
+  if (safety > reach) {
+    return false;
+  }
+
+  // Eight rays, starting radially for a beam-centred cylinder. Find one boundary
+  // per parent to avoid assigning its probability more than once.
+  constexpr double cos45 = .7071067811865475;
+  constexpr double epsilon = 1.e-5; // cm, step across coincident or same-material faces
+  const double r = std::hypot(x, y);
+  double ux = r > 0. ? x / r : 1., uy = r > 0. ? y / r : 0.;
+  double closest = 2. * reach;
+  double normalX = 0., normalY = 0., distance = 0.;
+  // Safety is a lower bound. Stop when a ray attains it.
+  for (int axis = 0; axis < 4 && closest > safety; ++axis) {
+    for (int sign : {-1, 1}) {
+      const double dx = sign * ux, dy = sign * uy;
+      double offset = 0.;
+      for (int crossing = 0; crossing < 8 && offset < closest; ++crossing) {
+        auto* from = nav->InitTrack(x + offset * dx, y + offset * dy, z, dx, dy, 0.);
+        // A negative step limit asks ROOT to retain the transform for FindNormalFast.
+        if (!from || !nav->FindNextBoundary(offset - closest)) {
+          break;
+        }
+        const double step = offset + nav->GetStep();
+        if (!(step >= offset && step < closest)) {
+          break;
+        }
+        // FindNormalFast evaluates the shape at the navigator's current point.
+        nav->SetCurrentPoint(x + step * dx, y + step * dy, z);
+        const auto* normal = nav->FindNormalFast();
+        if (!normal) {
+          break;
+        }
+        const double nx = normal[0], ny = normal[1];
+        offset = step + epsilon;
+        auto* to = nav->FindNode(x + offset * dx, y + offset * dy, z);
+        if (!to || !differentMaterial(from->GetVolume()->GetMaterial(), to->GetVolume()->GetMaterial())) {
+          continue;
+        }
+        const double norm = std::hypot(nx, ny);
+        if (norm > 1.e-8) {
+          closest = step;
+          normalX = nx / norm;
+          normalY = ny / norm;
+          distance = -step * (dx * normalX + dy * normalY);
+        }
+        break;
+      }
+    }
+    const double nextX = (ux - uy) * cos45;
+    uy = (ux + uy) * cos45;
+    ux = nextX;
+  }
+  return closest < 2. * reach && splitPlane(parent, dz, normalX, normalY, distance, window, minWeight, first, second);
+}
+
 GSFComponent merge(const GSFComponent& a, const GSFComponent& b)
 {
   GSFComponent result = a;
@@ -493,48 +618,55 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
   using namespace na6p::gsf;
   auto opt = mPropOpt;
   const auto& cfg = NA6PRecoParam::Instance();
-  const auto& layout = NA6PLayoutParam::Instance();
-  const int slices = layout.nAbsorberSlices - layout.nAbsorberSlicesWall;
-  if (!start.isValid() || !physical(start) || !(opt.maxStep > 0.f) || target > start.getZ() ||
-      slices < 0 || slices > NA6PLayoutParam::MaxAbsorberSlices) {
+  const bool useMaterial = opt.matCorr != Propagator::MatCorrType::USEMatCorrNONE;
+  if (!start.isValid() || !physical(start) || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
+      (useMaterial && target != start.getZ() && (!gGeoManager || !gGeoManager->IsClosed()))) {
     return {};
   }
   opt.linRef = nullptr;
   GSFMixture current;
   current.data[0].state = start;
   current.size = 1;
-  double rear = layout.posZStartAbsorber;
-  for (int i = 0; i < slices; ++i) {
-    rear += layout.thicknessAbsorber[i];
-  }
   Buffer next;
-  const int limit = std::clamp(cfg.mtGSFPlugMaxComponents, 2, MaxBranches);
-  const bool useMaterial = opt.matCorr != Propagator::MatCorrType::USEMatCorrNONE;
-  for (int i = slices - 1; useMaterial && i >= 0 && rear > target; --i) {
-    const double front = rear - layout.thicknessAbsorber[i];
-    const double top = std::min(rear, double(start.getZ()));
-    rear = front;
-    if (front >= top || layout.radPlug[i] <= 0.f || layout.medAbsorberPlug[i].empty()) {
-      continue;
+  const int limit = std::clamp(cfg.mtGSFMaxComponents, 2, MaxBranches);
+  const int direction = target > start.getZ() ? 1 : -1;
+  float entry = start.getZ();
+  // Keep the midpoint extrapolation local even inside a long volume. A fitter
+  // created before geometry loading can still probe at each propagation step.
+  const bool prepared = mGSFGeometry == gGeoManager;
+  constexpr int maxStepsPerProbe = 12;
+  const float maxSpan = prepared ? maxStepsPerProbe * opt.maxStep : opt.maxStep;
+  float end = target;
+  if (useMaterial && prepared) {
+    entry = direction > 0 ? std::max(entry, mGSFMinZ) : std::min(entry, mGSFMaxZ);
+    end = direction > 0 ? std::min(end, mGSFMaxZ) : std::max(end, mGSFMinZ);
+    if (direction * (end - entry) > 0.f && !advance(current.data[0], entry, opt)) {
+      return {};
     }
-    const float entry = top, exit = std::max(front, double(target));
+  }
+  while (useMaterial && direction * (end - entry) > 0.f) {
+    float exit = std::abs(end - entry) <= maxSpan ? end : entry + direction * maxSpan;
+    if (prepared) {
+      if (direction > 0) {
+        auto it = std::upper_bound(mGSFPlanes.begin(), mGSFPlanes.end(), entry);
+        if (it != mGSFPlanes.end()) {
+          exit = std::min(exit, *it);
+        }
+      } else {
+        auto it = std::lower_bound(mGSFPlanes.begin(), mGSFPlanes.end(), entry);
+        if (it != mGSFPlanes.begin()) {
+          exit = std::max(exit, *--it);
+        }
+      }
+    }
+    if (exit == entry) {
+      return {};
+    }
     const double dz = .5 * (exit - entry);
     int n = 0;
     for (int j = 0; j < current.size; ++j) {
-      auto& parent = current.data[j];
-      if (!advance(parent, entry, opt)) {
-        continue;
-      }
-      int children = 1;
-      // Try the inner hole as well for an annular plug. Never duplicate a
-      // parent's probability when two boundaries overlap its error envelope.
-      for (double radius : {layout.radPlug[i], layout.radPlugInt[i]}) {
-        if (radius > 0. && splitRadial(parent, dz, radius, cfg.mtGSFPlugNSigma,
-                                       cfg.mtGSFPlugMinWeight, next[n], next[n + 1])) {
-          children = 2;
-          break;
-        }
-      }
+      const auto& parent = current.data[j];
+      const int children = splitMaterial(parent, dz, cfg.mtGSFNSigma, cfg.mtGSFMinWeight, next[n], next[n + 1]) ? 2 : 1;
       if (children == 1) {
         next[n] = parent;
       }
@@ -552,6 +684,7 @@ na6p::gsf::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& s
       return {};
     }
     reduce(next, n, limit);
+    entry = exit;
     current.size = n;
     for (int j = 0; j < n; ++j) {
       current.data[j] = next[j];
@@ -728,8 +861,8 @@ State collapse(const Mixture& components, int n)
 float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbsorber)
 {
   const auto& cfg = NA6PRecoParam::Instance();
-  const int count = cfg.mtGSFPlugMaxComponents;
-  const float minWeight = cfg.mtGSFPlugMinWeight;
+  const int count = cfg.mtGSFMaxComponents;
+  const float minWeight = cfg.mtGSFMinWeight;
   mChi2Buffer.clear();
   // Require at least two hits and two possible branches, within the fixed chi2 and component buffers.
   // At least one normalized weight is >= 1/count, so it survives pruning.
