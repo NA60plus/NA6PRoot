@@ -45,8 +45,8 @@ bool NA6PMatching::initMatching()
         !(mRecoParam->mtGSFPlugNSigma > 0.f && std::isfinite(mRecoParam->mtGSFPlugNSigma))) {
       LOGP(fatal, "Invalid GSF settings. Use 2 to {} branches, 0 <= weight < 1/N and a positive finite boundary window", na6p::gsf::MaxBranches);
     }
-    if (mRecoParam->mtDoOutwardInwardFit || mRecoParam->mtUseLinRefInw) {
-      LOGP(fatal, "GSF requires an inward-only refit with independently propagated branch states");
+    if (mRecoParam->mtUseLinRefInw) {
+      LOGP(fatal, "The GSF refit requires mtUseLinRefInw=false");
     }
   }
   mTrackFitter = std::make_unique<NA6PFastTrackFitter>();
