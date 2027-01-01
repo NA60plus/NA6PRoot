@@ -769,12 +769,11 @@ float NA6PFastTrackFitter::getPredictedChi2GSF(const GSFMixture& mixture, const 
 namespace
 {
 struct RefitComponent : GSFComponent {
-  double logWeight = 0.;
   std::array<float, NA6PTrack::kMaxLr> chi2{};
 };
 using RefitMixture = std::array<RefitComponent, NA6PFastTrackFitter::MaxBranches>;
 
-bool updateComponent(RefitComponent& c, const NA6PBaseCluster& hit, int index, float limit)
+bool updateComponent(RefitComponent& c, const NA6PBaseCluster& hit, int index, float limit, bool reweight)
 {
   auto& t = c.state;
   const double xx = double(t.getSigmaX2()) + hit.getSigXX();
@@ -787,20 +786,27 @@ bool updateComponent(RefitComponent& c, const NA6PBaseCluster& hit, int index, f
     return false;
   }
   c.chi2[index] = chi;
-  c.logWeight -= .5 * (chi + std::log(det));
+  if (reweight) {
+    // Keep the posterior in log space until normalizeAndPrune subtracts the peak.
+    c.weight = std::log(c.weight) - .5 * (chi + std::log(det));
+  }
   return true;
 }
 
 int normalizeAndPrune(RefitMixture& components, int n, double threshold)
 {
-  double peak = components[0].logWeight;
+  if (n == 1) {
+    components[0].weight = 1.;
+    return 1;
+  }
+  double peak = components[0].weight;
   for (int i = 1; i < n; ++i) {
-    peak = std::max(peak, components[i].logWeight);
+    peak = std::max(peak, components[i].weight);
   }
   double total = 0.;
   for (int i = 0; i < n; ++i) {
     auto& c = components[i];
-    c.weight = std::exp(c.logWeight - peak);
+    c.weight = std::exp(c.weight - peak);
     total += c.weight;
   }
   int kept = 0;
@@ -817,7 +823,6 @@ int normalizeAndPrune(RefitMixture& components, int n, double threshold)
   }
   for (int i = 0; i < kept; ++i) {
     components[i].weight /= sum;
-    components[i].logWeight = std::log(components[i].weight);
   }
   return kept;
 }
@@ -863,14 +868,14 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
       for (int i = n - 1; i >= 0; --i) {
         components[i] = components[0];
         components[i].state = paths[i].state;
-        components[i].logWeight = std::log(paths[i].weight);
+        components[i].weight = paths[i].weight;
       }
     }
     int survivors = 0;
     for (int i = 0; i < n; ++i) {
       auto& c = components[i];
       if (prop->propagateToZ(c.state, hit->getZ(), opt) &&
-          updateComponent(c, *hit, hits, mMaxChi2Cl)) {
+          updateComponent(c, *hit, hits, mMaxChi2Cl, n > 1)) {
         if (survivors != i) {
           components[survivors] = c;
         }
