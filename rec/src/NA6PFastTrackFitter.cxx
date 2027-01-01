@@ -349,18 +349,11 @@ std::string NA6PFastTrackFitter::clusterLabelsAsString(const NA6PBaseCluster& cl
 
 namespace
 {
-using State = NA6PTrackParCov;
 using GSFComponent = NA6PFastTrackFitter::GSFComponent;
-
-bool hasPhysicalMomentum(const State& t)
-{
-  return std::abs(t.getTx()) < 1.f && std::isfinite(t.getTy()) &&
-         std::isfinite(t.getQ2Pxz()) && t.getQ2Pxz() != 0.f;
-}
 
 // Project the full covariance onto a transverse unit normal after a short
 // straight extrapolation. Transport of the children uses the field and TGeo.
-double projectedSigma(const State& t, double dz, double nx, double ny, double* v)
+double projectedSigma(const NA6PTrackParCov& t, double dz, double nx, double ny, double* v)
 {
   const double inv = 1. / t.getCosPsi();
   const double h[4] = {nx, ny, dz * (nx + ny * t.getTx() * t.getTy()) * inv * inv * inv, dz * ny * inv};
@@ -377,12 +370,7 @@ double projectedSigma(const State& t, double dz, double nx, double ny, double* v
   return std::sqrt(std::max(0., variance));
 }
 
-bool propagateComponent(GSFComponent& p, float z, const Propagator::PropOpt& opt)
-{
-  return Propagator::Instance()->propagateToZ(p.state, z, opt) && hasPhysicalMomentum(p.state);
-}
-
-bool isValidGSFState(State& state)
+bool isValidGSFState(NA6PTrackParCov& state)
 {
   for (auto v : state.getParam()) {
     if (!std::isfinite(v)) {
@@ -426,7 +414,7 @@ bool splitPlane(const GSFComponent& parent, double dz, double nx, double ny, dou
         child.state.setCovMatElem(i, j, t.getCovMatElem(i, j) - reduction * v[i] * v[j]);
       }
     }
-    return hasPhysicalMomentum(child.state) && child.state.getQ2Pxz() * t.getQ2Pxz() > 0.f &&
+    return child.state.getQ2Pxz() * t.getQ2Pxz() > 0.f &&
            child.state.hasPositiveCovariance();
   };
   return condition(inside, pin, -density / pin) && condition(outside, pout, density / pout);
@@ -509,7 +497,7 @@ bool NA6PFastTrackFitter::splitMaterial(const GSFComponent& parent, double dz, d
                                         GSFComponent& first, GSFComponent& second)
 {
   const auto& t = parent.state;
-  if (!gGeoManager || !gGeoManager->IsClosed() || !hasPhysicalMomentum(t) || parent.weight < 2. * minWeight) {
+  if (!gGeoManager || !gGeoManager->IsClosed() || parent.weight < 2. * minWeight) {
     return false;
   }
   const double z = t.getZ() + dz;
@@ -620,11 +608,12 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
   auto opt = mPropOpt;
   const auto& cfg = NA6PRecoParam::Instance();
   const bool useMaterial = opt.matCorr != Propagator::MatCorrType::USEMatCorrNONE;
-  if (cfg.mtGSFMaxComponents < 2 || cfg.mtGSFMaxComponents > MaxBranches || !start.isValid() || !hasPhysicalMomentum(start) || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
+  if (cfg.mtGSFMaxComponents < 2 || cfg.mtGSFMaxComponents > MaxBranches || !start.isValid() || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
       (useMaterial && target != start.getZ() && (!gGeoManager || !gGeoManager->IsClosed()))) {
     return {};
   }
   opt.linRef = nullptr;
+  auto* prop = Propagator::Instance();
   GSFMixture current;
   current[0].state = start;
   current.size = 1;
@@ -640,7 +629,7 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
   const bool complete = interval.last > begin;
   float entry = complete ? interval.next : begin;
   const float stop = complete ? interval.last : end;
-  if (entry > begin && !propagateComponent(current[0], direction * entry, opt)) {
+  if (entry > begin && !prop->propagateToZ(current[0].state, direction * entry, opt)) {
     return {};
   }
   constexpr int maxStepsPerProbe = 12;
@@ -664,7 +653,7 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
       }
       const int first = n;
       for (int k = first; k < first + children; ++k) {
-        if (propagateComponent(next[k], direction * exit, opt)) {
+        if (prop->propagateToZ(next[k].state, direction * exit, opt)) {
           if (n != k) {
             next[n] = next[k];
           }
@@ -686,7 +675,7 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
   int n = 0;
   for (int j = 0; j < current.size; ++j) {
     auto& p = current[j];
-    if (propagateComponent(p, target, opt) && isValidGSFState(p.state)) {
+    if (prop->propagateToZ(p.state, target, opt) && isValidGSFState(p.state)) {
       total += p.weight;
       if (n != j) {
         current[n] = p;
@@ -704,7 +693,7 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
 namespace
 {
 // Cholesky gives both the whitened residual and the log normalization.
-double logDensity(const State& ms, const State& vt, double& peak)
+double logDensity(const NA6PTrackParCov& ms, const NA6PTrackParCov& vt, double& peak)
 {
   double lower[5][5], residual[5];
   double value = 0., norm = 0.;
@@ -739,7 +728,7 @@ double logAdd(double a, double b)
 }
 } // namespace
 
-float NA6PFastTrackFitter::getPredictedChi2GSF(const GSFMixture& mixture, const State& vt)
+float NA6PFastTrackFitter::getPredictedChi2GSF(const GSFMixture& mixture, const NA6PTrackParCov& vt)
 {
   if (mixture.size == 1) {
     return mixture[0].state.getPredictedChi2(vt);
@@ -823,7 +812,7 @@ int normalizeAndPrune(RefitMixture& components, int n, double threshold)
 
 } // namespace
 
-float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbsorber)
+float NA6PFastTrackFitter::fitSeedInwardGSF(NA6PTrackParCov& seed, int firstLayerAfterAbsorber)
 {
   const auto& cfg = NA6PRecoParam::Instance();
   mChi2Buffer.clear();
@@ -839,7 +828,7 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
   auto& initial = components[0];
   initial.state = seed;
   initial.state.setXYZ(getCluster(mMaxLayerWithCl)->getXYZ());
-  initial.state.resetCovariance(State::MaxErrSelRescale);
+  initial.state.resetCovariance(NA6PTrackParCov::MaxErrSelRescale);
   int n = 1, hits = 0;
   bool afterAbsorber = mMaxLayerWithCl >= firstLayerAfterAbsorber;
   auto* prop = Propagator::Instance();
