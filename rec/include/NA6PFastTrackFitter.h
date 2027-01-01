@@ -51,10 +51,6 @@ class NA6PFastTrackFitter
     std::array<GSFComponent, MaxBranches> data;
     int size = 0;
 
-    auto begin() { return data.begin(); }
-    auto end() { return begin() + size; }
-    auto begin() const { return data.begin(); }
-    auto end() const { return begin() + size; }
     GSFComponent& operator[](int i) { return data[i]; }
     const GSFComponent& operator[](int i) const { return data[i]; }
   };

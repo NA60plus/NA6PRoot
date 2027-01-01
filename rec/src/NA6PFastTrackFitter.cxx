@@ -664,7 +664,8 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
     }
     const double dz = .5 * direction * (exit - entry);
     int n = 0;
-    for (const auto& parent : current) {
+    for (int i = 0; i < current.size; ++i) {
+      const auto& parent = current[i];
       const int children = splitMaterial(parent, dz, cfg.mtGSFNSigma, cfg.mtGSFMinWeight, next[n], next[n + 1]) ? 2 : 1;
       if (children == 1) {
         next[n] = parent;
@@ -702,8 +703,8 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
     }
   }
   current.size = n;
-  for (auto& component : current) {
-    component.weight /= total;
+  for (int i = 0; i < current.size; ++i) {
+    current[i].weight /= total;
   }
   return current;
 }
@@ -753,7 +754,8 @@ float NA6PFastTrackFitter::getPredictedChi2GSF(const GSFMixture& mixture, const 
   }
   double logSum = -std::numeric_limits<double>::infinity();
   double reference = logSum;
-  for (const auto& b : mixture) {
+  for (int i = 0; i < mixture.size; ++i) {
+    const auto& b = mixture[i];
     double peak = 0.;
     const double logPrior = std::log(b.weight);
     const double term = logPrior + logDensity(b.state, vt, peak);
