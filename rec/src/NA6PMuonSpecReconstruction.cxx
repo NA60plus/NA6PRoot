@@ -26,18 +26,17 @@ bool NA6PMuonSpecReconstruction::initTracker()
   mMSTracker = std::make_unique<NA6PTrackerCA>();
   mMSTracker->configureFromRecoParamMS();
   const auto& param = NA6PRecoParam::Instance();
-  if (param.msDoTrackMSTrackletMIDMatching) {
-    mMSTracker->setNLayers(4);
-    mMSTracker->setStartLayer(param.vtNLayers);
+  const auto& layout = NA6PLayoutParam::Instance();
+  const int firstMIDPlane = layout.nMSPlanes - 2;
+  if (param.msDoTrackMSTrackletMIDMatching || param.msNLayers == firstMIDPlane) {
+    mMSTracker->setNLayers(firstMIDPlane);
     for (int j = 0; j < mMSTracker->getNIterations(); ++j) {
-      if (mMSTracker->getMinimumNumberOfClusters(j) > 4) {
-        mMSTracker->setMinimumNumberOfClusters(j, 4);
+      if (mMSTracker->getMinimumNumberOfClusters(j) > firstMIDPlane) {
+        mMSTracker->setMinimumNumberOfClusters(j, firstMIDPlane);
       }
     }
     mMSTracker->setDoOutwardPropagation(true);
-    const auto& layout = NA6PLayoutParam::Instance();
-    const int firstMIDPlane = layout.nMSPlanes - 2;
-    mMSTracker->setZForOutwardPropagation(layout.shiftMS[2] + layout.posMSPlaneZ[firstMIDPlane] - layout.thicknessMSPlane[firstMIDPlane] / 2.f);
+    mMSTracker->setZForOutwardPropagation(layout.shiftMS[2] + layout.posMSPlaneZ[firstMIDPlane - 1]);
   }
   createTracksOutput();
   return true;
@@ -211,8 +210,9 @@ void NA6PMuonSpecReconstruction::runTracking()
   mMSTracker->findTracks(getClusters(), mPrimaryVertex);
   if (param.msDoTrackMSTrackletMIDMatching == false) {
     mTracks = mMSTracker->getTracks();
+    const bool msOnly = param.msNLayers == NA6PLayoutParam::Instance().nMSPlanes - 2;
     for (auto& t : mTracks) {
-      t.setStatusMS(NA6PTrack::kFullMSMID);
+      t.setStatusMS(msOnly ? NA6PTrack::kMSNotMatchedToMID : NA6PTrack::kFullMSMID);
     }
   } else {
     runMSTrackMIDTrackletMatching();
@@ -236,7 +236,9 @@ void NA6PMuonSpecReconstruction::runMSTrackMIDTrackletMatching()
   };
 
   int nTrks = trks.size();
-  int firstMID = layout.nVerTelPlanes + layout.nMSPlanes - 2;
+  const int firstMIDPlane = layout.nMSPlanes - 2;
+  const int firstMID = layout.nVerTelPlanes + firstMIDPlane;
+  const float midEntranceZ = layout.shiftMS[2] + layout.posMSPlaneZ[firstMIDPlane] - layout.thicknessMSPlane[firstMIDPlane] / 2.f;
   std::vector<std::pair<NA6PMuonSpecCluster, NA6PMuonSpecCluster>> trkltsMID = mMSTracker->findTracklets(firstMID, firstMID + 1, clusters, mPrimaryVertex);
   int nTrklets = trkltsMID.size();
   NA6PFastTrackFitter* fitter = mMSTracker->getTrackFitter();
@@ -258,8 +260,8 @@ void NA6PMuonSpecReconstruction::runMSTrackMIDTrackletMatching()
     for (int jT = 0; jT < nTrks; jT++) {
       const auto& tr = trks[jT].trackFitFast;
       auto& trOutCopy = outTrProp.emplace_back(tr.getOuterParam());
-      if (!trOutCopy.isValid()) { // outward propagation is done in the ca tracking
-        LOGP(debug, "Track {} has invalid outward propagated parameters, skipping matching", jT);
+      if (!trOutCopy.isValid() || !Propagator::Instance()->propagateToZ(trOutCopy, midEntranceZ, fitter->getPropOpt())) {
+        LOGP(debug, "Could not propagate outward parameters of track {} to MID, skipping matching", jT);
         continue;
       }
       for (int jS = 0; jS < nTrklets; jS++) {
@@ -354,7 +356,6 @@ void NA6PMuonSpecReconstruction::runMSTrackMIDTrackletMatching()
     auto& trMSMID = mTracks.back();
     trMSMID.setInwardParam(refitInw);
     trMSMID.setChi2(chi2Refit);
-    trMSMID.setOuterParam(trOut);
     trMSMID.resetClusters();
     fitter->addClustersToTrack(trMSMID);
     if (param.msDoConstrainedTrack) {
