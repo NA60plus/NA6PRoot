@@ -217,7 +217,7 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
     }
     // The prefilter only gates the pair. Marginalize over all surviving MS
     // hypotheses, retaining their priors even when only one passed the gate.
-    const float chi2Match = mTrackFitter->getPredictedChi2GSF(paths, vtTrackOut);
+    const float chi2Match = mTrackFitter->getGSFCompatibilityScore(paths, vtTrackOut);
     if (chi2Match < mRecoParam->mtMaxChi2Match) {
       if (nCand < mRecoParam->mtMaxMatchesPerTrack) {
         mMatchRecords.emplace_back(MatchRecord{.vtID = int(std::distance(mSelIDVT.begin(), it)), .msID = iMS, .chi2Match = chi2Match});

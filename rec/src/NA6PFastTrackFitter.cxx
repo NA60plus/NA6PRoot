@@ -693,14 +693,14 @@ NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrac
 namespace
 {
 // Cholesky gives both the whitened residual and the log normalization.
-double logDensity(const NA6PTrackParCov& ms, const NA6PTrackParCov& vt, double& peak)
+double logDensity(const NA6PTrackParCov& prediction, const NA6PTrackParCov& track, double& peak)
 {
   double lower[5][5], residual[5];
   double value = 0., norm = 0.;
   for (int i = 0; i < 5; ++i) {
-    double d = double(ms.getParam(i)) - vt.getParam(i);
+    double d = double(prediction.getParam(i)) - track.getParam(i);
     for (int j = 0; j <= i; ++j) {
-      double a = ms.getCovMatElem(i, j) + vt.getCovMatElem(i, j);
+      double a = prediction.getCovMatElem(i, j) + track.getCovMatElem(i, j);
       for (int k = 0; k < j; ++k) {
         a -= lower[i][k] * lower[j][k];
       }
@@ -728,18 +728,18 @@ double logAdd(double a, double b)
 }
 } // namespace
 
-float NA6PFastTrackFitter::getPredictedChi2GSF(const GSFMixture& mixture, const NA6PTrackParCov& vt)
+float NA6PFastTrackFitter::getGSFCompatibilityScore(const GSFMixture& mixture, const NA6PTrackParCov& track)
 {
   if (mixture.size == 1) {
-    return mixture[0].state.getPredictedChi2(vt);
+    return mixture[0].state.getPredictedChi2(track);
   }
   double logSum = -std::numeric_limits<double>::infinity();
   double reference = logSum;
   for (int i = 0; i < mixture.size; ++i) {
-    const auto& b = mixture[i];
+    const auto& component = mixture[i];
     double peak = 0.;
-    const double logPrior = std::log(b.weight);
-    const double term = logPrior + logDensity(b.state, vt, peak);
+    const double logPrior = std::log(component.weight);
+    const double term = logPrior + logDensity(component.state, track, peak);
     if (std::isfinite(term)) {
       logSum = logAdd(logSum, term);
       reference = logAdd(reference, logPrior + peak);

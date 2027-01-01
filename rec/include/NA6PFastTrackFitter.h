@@ -122,7 +122,8 @@ class NA6PFastTrackFitter
 
   // Transport in either direction, sampling material boundaries between the two Z planes.
   GSFMixture propagateGSF(const NA6PTrackParCov& seed, float targetZ) const;
-  static float getPredictedChi2GSF(const GSFMixture& mixture, const NA6PTrackParCov& track);
+  // -2 log(L/L0), with all residuals set to zero in L0. For one component this equals the predicted chi2.
+  static float getGSFCompatibilityScore(const GSFMixture& mixture, const NA6PTrackParCov& track);
   // Reset at the outermost cluster and branch during transport across the absorber.
   float fitSeedInwardGSF(NA6PTrackParCov& seed, int firstLayerAfterAbsorber);
   void addClustersToTrack(NA6PTrack& track);
