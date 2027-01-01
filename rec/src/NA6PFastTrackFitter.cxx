@@ -615,20 +615,12 @@ NA6PFastTrackFitter::GSFComponent NA6PFastTrackFitter::merge(const GSFComponent*
   return result;
 }
 
-bool NA6PFastTrackFitter::isValidGSFConfig(const NA6PRecoParam& cfg)
-{
-  // At least one normalized component must survive pruning.
-  return cfg.mtGSFMaxComponents >= 2 && cfg.mtGSFMaxComponents <= MaxBranches &&
-         cfg.mtGSFMinWeight >= 0.f && cfg.mtGSFMinWeight < 1.f / cfg.mtGSFMaxComponents &&
-         cfg.mtGSFNSigma > 0.f && std::isfinite(cfg.mtGSFNSigma);
-}
-
 NA6PFastTrackFitter::GSFMixture NA6PFastTrackFitter::propagateGSF(const NA6PTrackParCov& start, float target) const
 {
   auto opt = mPropOpt;
   const auto& cfg = NA6PRecoParam::Instance();
   const bool useMaterial = opt.matCorr != Propagator::MatCorrType::USEMatCorrNONE;
-  if (!isValidGSFConfig(cfg) || !start.isValid() || !hasPhysicalMomentum(start) || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
+  if (cfg.mtGSFMaxComponents < 2 || cfg.mtGSFMaxComponents > MaxBranches || !start.isValid() || !hasPhysicalMomentum(start) || !(opt.maxStep > 0.f) || !std::isfinite(target) ||
       (useMaterial && target != start.getZ() && (!gGeoManager || !gGeoManager->IsClosed()))) {
     return {};
   }
@@ -835,7 +827,7 @@ float NA6PFastTrackFitter::fitSeedInwardGSF(State& seed, int firstLayerAfterAbso
 {
   const auto& cfg = NA6PRecoParam::Instance();
   mChi2Buffer.clear();
-  if (mNClusters < 2 || mNClusters > NA6PTrack::kMaxLr || !isValidGSFConfig(cfg)) {
+  if (mNClusters < 2 || mNClusters > NA6PTrack::kMaxLr) {
     return -1.f;
   }
   // With material corrections disabled, all paths use the same transport model. Run the inward KF.

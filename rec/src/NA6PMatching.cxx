@@ -39,8 +39,15 @@ bool NA6PMatching::initMatching()
     LOGP(fatal, "mtMaxMatchesPerTrack must be positive, {} was provided", mRecoParam->mtMaxMatchesPerTrack);
   }
   if (mRecoParam->mtUseGSF) {
-    if (!NA6PFastTrackFitter::isValidGSFConfig(*mRecoParam)) {
-      LOGP(fatal, "Invalid GSF settings. Use 2 to {} branches, 0 <= weight < 1/N and a positive finite boundary window", NA6PFastTrackFitter::MaxBranches);
+    const int maxComponents = mRecoParam->mtGSFMaxComponents;
+    if (maxComponents < 2 || maxComponents > NA6PFastTrackFitter::MaxBranches) {
+      LOGP(fatal, "mtGSFMaxComponents must be between 2 and {}, {} was provided", NA6PFastTrackFitter::MaxBranches, maxComponents);
+    }
+    if (!(mRecoParam->mtGSFMinWeight >= 0.f && mRecoParam->mtGSFMinWeight < 1.f / maxComponents)) {
+      LOGP(fatal, "mtGSFMinWeight must be in [0, 1/{}), {} was provided", maxComponents, mRecoParam->mtGSFMinWeight);
+    }
+    if (!(mRecoParam->mtGSFNSigma > 0.f && std::isfinite(mRecoParam->mtGSFNSigma))) {
+      LOGP(fatal, "mtGSFNSigma must be positive and finite, {} was provided", mRecoParam->mtGSFNSigma);
     }
     if (mRecoParam->mtUseLinRefInw) {
       LOGP(fatal, "The GSF refit requires mtUseLinRefInw=false");
@@ -146,20 +153,6 @@ void NA6PMatching::addClustersToFitter(const NA6PTrack& trk, const auto* clusPtr
   }
 }
 
-bool NA6PMatching::passesPreliminaryCuts(const NA6PTrackParCov& ms, const NA6PTrackParCov& vt, float& chi2, std::array<float, 5>& nsig2) const
-{
-  chi2 = 0.f;
-  for (int i = 0; i < mNDOF; ++i) {
-    const auto diff = ms.getParam(i) - vt.getParam(i);
-    nsig2[i] = diff * diff / (ms.getCovMatElem(i, i) + vt.getCovMatElem(i, i) + mRecoParam->mtPrelDiffMargin2[i]);
-    if (nsig2[i] > mRecoParam->mtNSigma2Crude[i]) {
-      return false;
-    }
-    chi2 += nsig2[i];
-  }
-  return chi2 <= mRecoParam->mtMaxChi2Crude;
-}
-
 void NA6PMatching::buildMatchingCandidates(int iMS)
 {
   // Propagate each MS hypothesis once, before applying any VT compatibility cut.
@@ -203,7 +196,19 @@ void NA6PMatching::buildMatchingCandidates(int iMS)
       if (vtTrackOut.getQ2Pxz() < low[branch] || vtTrackOut.getQ2Pxz() >= high[branch]) {
         continue;
       }
-      if (passesPreliminaryCuts(paths[branch].state, vtTrackOut, chi2Crude, nsig2)) {
+      // Crude diagonal check over mNDOF parameters (4 at zero field).
+      const auto& msTrack = paths[branch].state;
+      chi2Crude = 0.f;
+      int i = 0;
+      for (; i < mNDOF; ++i) {
+        const auto dif = msTrack.getParam(i) - vtTrackOut.getParam(i);
+        nsig2[i] = dif * dif / (msTrack.getCovMatElem(i, i) + vtTrackOut.getCovMatElem(i, i) + mRecoParam->mtPrelDiffMargin2[i]);
+        if (nsig2[i] > mRecoParam->mtNSigma2Crude[i]) {
+          break;
+        }
+        chi2Crude += nsig2[i];
+      }
+      if (i == mNDOF && chi2Crude <= mRecoParam->mtMaxChi2Crude) {
         break;
       }
     }

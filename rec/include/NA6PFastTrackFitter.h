@@ -31,7 +31,6 @@
 
 class NA6PTrack;
 class NA6PVertex;
-struct NA6PRecoParam;
 
 class NA6PFastTrackFitter
 {
@@ -121,7 +120,6 @@ class NA6PFastTrackFitter
   float fitSeedInward(NA6PTrackParCov& seed, bool resetCovMat = true, bool useLinRef = false) { return fitSeed(seed, resetCovMat, -1, useLinRef); }
   float fitSeedOutward(NA6PTrackParCov& seed, bool resetCovMat = true, bool useLinRef = false) { return fitSeed(seed, resetCovMat, 1, useLinRef); }
 
-  static bool isValidGSFConfig(const NA6PRecoParam& cfg);
   // Transport in either direction, sampling material boundaries between the two Z planes.
   GSFMixture propagateGSF(const NA6PTrackParCov& seed, float targetZ) const;
   static float getPredictedChi2GSF(const GSFMixture& mixture, const NA6PTrackParCov& track);
